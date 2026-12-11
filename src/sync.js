@@ -52,7 +52,7 @@ function makeMapLimit(limit) {
       while (i < items.length) {
         const idx = i++;
         try { out[idx] = await worker(items[idx]); }
-        catch (e) { out[idx] = { __error: e.message, key: items[idx] }; }
+        catch { out[idx] = { __error: true }; }
       }
     });
     await Promise.all(runners);
@@ -118,39 +118,39 @@ async function runOneJob(conn, cfg, pack, state, forceFull) {
     const batch = items.slice(i, i + size);
     try {
       const r = await pushWithRetry(cfg.hub, cfg.hospitalCode, job, batch);
-      pushed += batch.length; ingested += (r.ingested || 0);
-      if (r.errors && r.errors.length) console.warn(`[agent] job=${job} hub errors:`, r.errors.slice(0, 3));
+      const accepted = Number.isSafeInteger(r?.ingested) ? r.ingested : 0;
+      pushed += batch.length;
+      ingested += accepted;
+      if (accepted !== batch.length || r?.errors?.length || r?.status === 'partial' || r?.status === 'failed') {
+        pushFailed = true;
+        console.warn(`[agent] job=${job} hub รับเข้า ${accepted}/${batch.length} ไม่ครบ`);
+      }
     } catch (e) {
       pushFailed = true;
       console.error(`[agent] job=${job} push batch ${Math.floor(i / size)} failed: ${e.message}`);
     }
     progress = { job, phase: 'push', done: Math.min(i + size, items.length), total: items.length };
   }
-  // Hub รับเข้าไม่ครบ (เช่น DB คอขวดตอนหลาย รพ. ส่งพร้อมกัน — item error แต่ HTTP ตอบ 200)
-  // ถือว่ารอบนี้ล้มด้วย: ไม่เลื่อน watermark ให้ส่งซ้ำรอบหน้า (hub upsert อยู่แล้ว ส่งซ้ำไม่มีผลเสีย)
-  if (!pushFailed && ingested < pushed) {
-    pushFailed = true;
-    console.warn(`[agent] job=${job} hub รับเข้า ${ingested}/${pushed} ไม่ครบ — ไม่เลื่อน watermark, รอบหน้าส่งซ้ำ`);
-  }
+  const ok = errors === 0 && !pushFailed;
   console.log(`[agent] job=${job} done  push=${pushed} ingested=${ingested}`);
 
   // สรุปผลรอบนี้ (ให้หน้าสถานะอ่าน) — เก็บเสมอไม่ว่าสำเร็จหรือล้ม
   const lastRun = {
     at: runStart.toISOString(), mode, since,
     keys: total, built: items.length, buildErrors: errors, skipped,
-    pushed, ingested, ok: !pushFailed,
+    pushed, ingested, ok,
     tookMs: Date.now() - runStart.getTime(),
   };
 
-  // เลื่อน watermark เฉพาะเมื่อ push ไม่ล้ม (ถ้าล้ม sync ซ้ำรอบหน้ากันข้อมูลตกหล่น)
+  // ทั้ง build และ push ต้องครบก่อนเลื่อน watermark เพื่อให้รอบหน้าดึงช่วงเดิมเมื่อมีข้อผิดพลาด
   state.jobs = state.jobs || {};
-  if (!pushFailed) {
+  if (ok) {
     state.jobs[job] = { ...jobState, lastSyncStartedAt: runStart.toISOString(), lastSuccessAt: new Date().toISOString(), lastRun };
   } else {
-    console.warn(`[agent] job=${job} push มีปัญหา — ไม่เลื่อน watermark`);
+    console.warn(`[agent] job=${job} build หรือ push มีปัญหา — ไม่เลื่อน watermark`);
     state.jobs[job] = { ...jobState, lastRun };
   }
-  return !pushFailed;
+  return ok;
 }
 
 // ---------- รันทุก job หนึ่งรอบ (มี lock กันรันซ้อน) ----------
