@@ -69,8 +69,8 @@ function canConnect(host, port) {
 
 // เริ่ม agent แล้วรอจนพอร์ตเปิด / โปรเซสออก / หมดเวลา
 //   คืน { ready, child, output(), exited, stop() } — ready=false = ไม่เปิดพอร์ตตามที่คาด
-async function startAgent({ env, host = '127.0.0.1', port, args = ['--setup'], timeoutMs = 6000, cwd }) {
-  const child = spawn(process.execPath, [INDEX, ...args], {
+async function startAgent({ env, host = '127.0.0.1', port, args = ['--setup'], timeoutMs = 6000, cwd, nodeArgs = [] }) {
+  const child = spawn(process.execPath, [...nodeArgs, INDEX, ...args], {
     env, cwd: cwd || os.tmpdir(), stdio: ['ignore', 'pipe', 'pipe'],
   });
   let out = '';

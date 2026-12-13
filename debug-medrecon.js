@@ -4,7 +4,11 @@ const { connectHosxp, PACK_PATH } = require('./src/sync');
 const { fetchPacks } = require('./src/pack');
 const { buildContext, runPerKey } = require('./src/runner');
 
-const cid = process.argv[2] || '0094991133084';
+const cid = String(process.argv[2] || '').trim();
+if (!/^\d{13}$/.test(cid)) {
+  console.error('ระบุ CID ตัวอย่าง 13 หลักจากระบบทดสอบ');
+  process.exit(2);
+}
 (async () => {
   const cfg = loadConfig();
   const { packs } = await fetchPacks(cfg, PACK_PATH);
@@ -16,15 +20,11 @@ const cid = process.argv[2] || '0094991133084';
   const ds = await runPerKey(c, ctx, perKey, cid, '1970-01-01');
   console.log('datasets keys:', Object.keys(ds || {}).join(','));
   for (const k of Object.keys(ds || {})) console.log('  ', k, Array.isArray(ds[k]) ? ds[k].length + ' rows' : ds[k]);
-  // med_count per visit (เลียนแบบ groupMeds)
-  const byVisit = {};
-  for (const r of (ds.opd || [])) byVisit['OPD:' + r.visit_no] = (byVisit['OPD:' + r.visit_no] || 0) + 1;
-  for (const r of (ds.ipd || [])) byVisit['IPD:' + r.visit_no] = (byVisit['IPD:' + r.visit_no] || 0) + 1;
-  console.log('med_count per visit (raw):', JSON.stringify(byVisit));
+  if (!ds) throw new Error('missing required dataset');
   // เทส toPayload ฝั่ง hub ด้วย datasets จริง
-  const { toPayload } = require('C:/Users/ASUS01/Desktop/medReconcile/mrhie-hub/src/jobs/medrecon');
+  const { toPayload } = require('../mrhie-hub/src/jobs/medrecon');
   const payload = toPayload({ key: cid, datasets: ds });
   console.log('toPayload visits:', (payload.visits || []).length);
-  for (const v of (payload.visits || [])) console.log(`   ${v.visit_type}:${v.visit_no} meds=${(v.meds||[]).length} date=${v.visit_date}`);
+  for (const v of (payload.visits || [])) console.log(`   ${v.visit_type} meds=${v.med_count}`);
   await c.end(); process.exit(0);
-})().catch(e => { console.error('ERR:', e.message); process.exit(1); });
+})().catch(() => { console.error('ประมวลผลชุดทดสอบไม่สำเร็จ'); process.exit(1); });

@@ -61,10 +61,10 @@ function encryptEnvelope(publicKey, obj) {
   };
 }
 
-// ส่ง raw rows ขึ้น Hub — body: { enc } (ข้างใน = { job, items } เดิม)
-async function pushItems(hub, hospitalCode, job, items) {
+// สถานะรอบอยู่ในซองเดียวกับ batch เพื่อให้ Hub แยกตัวอย่างและรอบที่ยังไม่จบ
+async function pushItems(hub, hospitalCode, job, items, sync) {
   const { publicKey } = await getHubKey(hub, hospitalCode);
-  const enc = encryptEnvelope(publicKey, { job, items });
+  const enc = encryptEnvelope(publicKey, { job, items, sync });
   const res = await fetch(hub.url.replace(/\/+$/, '') + '/api/ingest', {
     method: 'POST',
     headers: {
@@ -83,5 +83,15 @@ async function pushItems(hub, hospitalCode, job, items) {
   return body;
 }
 
-// export getHubKey/encryptEnvelope ให้ช่อง on-demand (wsclient) reuse การเข้ารหัส E2E เดียวกัน
-module.exports = { pushItems, getHubKey, encryptEnvelope };
+// Hub ตอบ HTTP 200 แม้รับได้ไม่ครบ ใช้เกณฑ์เดียวกันทั้งรอบจริงและปุ่มส่งทดสอบ
+// Hub รุ่นก่อนยังไม่ส่ง status/received แต่ส่งจำนวน ingested
+function batchResult(receipt, sent) {
+  const ingested = Number.isSafeInteger(receipt?.ingested) && receipt.ingested >= 0 ? receipt.ingested : 0;
+  const errors = receipt?.errors ?? [];
+  const ok = ingested === sent && (receipt?.received == null || receipt.received === sent)
+    && (receipt?.status == null || receipt.status === 'success') && Array.isArray(errors) && !errors.length;
+  const status = ok ? 'success' : ingested > 0 ? 'partial' : 'failed';
+  return { ok, status, sent, ingested, errorCount: Array.isArray(errors) ? errors.length : 0 };
+}
+
+module.exports = { pushItems, batchResult, getHubKey, encryptEnvelope };

@@ -1,0 +1,83 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const { agentEnv, tmpDir, rmDir, freePort, startAgent, request } = require('./helpers/agent');
+const { setupPage } = require('../src/setup-view');
+
+const config = {
+  hospitalCode: 'SYNTHETIC', hospitalName: '<ทดสอบ>',
+  hub: { url: 'https://hub.invalid', apiKey: 'secret-test-hub' },
+  hosxp: { host: 'hosxp.invalid', user: 'readonly', password: 'secret-test-db' },
+  schedule: { enabled: true }, sync: {},
+};
+
+test('setup renders both initial states without exposing secrets and serves only local UI assets', async t => {
+  const dir = tmpDir();
+  const host = '127.0.0.1';
+  const port = await freePort(host);
+  const env = agentEnv(dir, { SETUP_HOST: host, SETUP_PORT: String(port) });
+  const server = await startAgent({ env, host, port });
+  t.after(async () => { await server.stop(); rmDir(dir); });
+  assert.ok(server.ready, server.output());
+  const read = path => request(host, port, { path });
+  const initial = await read('/');
+  assert.equal(initial.status, 200);
+  assert.match(initial.body, /id="tabbtn_settings"[^>]+aria-selected="true"/);
+  fs.writeFileSync(env.AGENT_CONFIG, JSON.stringify(config));
+  const { body } = await read('/index.html');
+  assert.match(body, /id="tabbtn_status"[^>]+aria-selected="true"/);
+  assert.match(body, /&lt;ทดสอบ&gt;/);
+  assert.doesNotMatch(body, /<ทดสอบ>|secret-test-|(?:src|href)="https?:/);
+  for (const [file, type] of [['controls.js', /javascript/], ['inter.woff2', /font\/woff2/], ['thai.woff2', /font\/woff2/]]) {
+    const path = '/ui/' + file;
+    assert.ok(body.includes(path));
+    const asset = await read(path);
+    assert.equal(asset.status, 200);
+    assert.match(asset.headers['content-type'], type);
+    assert.ok(asset.body.length);
+  }
+  assert.equal((await read('/ui/setup.js')).status, 404);
+});
+
+test('setup tabs preserve fields, sample upload requires confirmation and progress follows the current run', async () => {
+  const nodes = {};
+  const posts = [];
+  let focused;
+  function getElementById(id) {
+    return nodes[id] ||= {
+      style: {},
+      focus() { focused = id; },
+      setAttribute(name, value) { this[name] = value; },
+    };
+  }
+  const page = setupPage(config, false);
+  const context = {
+    document: { getElementById }, window: { scrollTo() {} }, setInterval() {}, confirm: () => false,
+    async fetch(path, init) {
+      if (init?.method === 'POST') posts.push([path, JSON.parse(init.body)]);
+      return { json: async () => ({ ok: true }) };
+    },
+  };
+  vm.runInNewContext(page.match(/<script>([\s\S]*?)<\/script>/)[1], context);
+  getElementById('hospitalCode').value = 'SYNTHETIC';
+  context.navigateTabs({ key: 'Home', preventDefault() {} });
+  assert.equal(focused, 'tabbtn_status');
+  assert.equal(nodes.tab_settings.hidden, true);
+  context.navigateTabs({ key: 'ArrowRight', target: nodes.tabbtn_status, preventDefault() {} });
+  assert.equal(nodes.tabbtn_settings['aria-selected'], 'true');
+  assert.equal(nodes.tab_settings.hidden, false);
+  assert.equal(nodes.tab_status.hidden, true);
+  assert.equal(context.collect().hospitalCode, 'SYNTHETIC');
+  assert.equal(context.collect().hub.apiKey, '__KEEP__');
+  assert.equal(context.collect().hosxp.password, '__KEEP__');
+  getElementById('test_push').checked = true;
+  await context.runTestSync();
+  assert.equal(posts.length, 0);
+  context.renderStatus({ ...config, hasConfig: true, running: true, progress: { phase: 'push', done: 3, total: 4 } });
+  assert.equal(nodes.progress_fill.style.width, '75%');
+  assert.equal(nodes.progress.hidden, false);
+  assert.match(nodes.status_body.innerHTML, /&lt;ทดสอบ&gt;/);
+  context.renderStatus({ ...config, hasConfig: true, running: false });
+  assert.equal(nodes.progress.hidden, true);
+});

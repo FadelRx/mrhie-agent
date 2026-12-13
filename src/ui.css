@@ -1,0 +1,181 @@
+/* HosMove navigation and forms. Variable font subsets are served by this app. */
+@font-face {
+  font-family: 'Inter Variable'; src: url('/ui/inter.woff2') format('woff2');
+  font-weight: 100 900; font-display: swap;
+}
+@font-face {
+  font-family: 'Noto Sans Thai Variable'; src: url('/ui/thai.woff2') format('woff2');
+  font-weight: 100 900; font-display: swap;
+}
+:root {
+  --ink: #18231f;
+  --muted: #64736c;
+  --edge: #e3e9e6;
+  --green: #118451;
+  --route: #067549;
+  --light: #e7f7ef;
+  --soft: #f1f4f3;
+  --danger: #a53328;
+  --bar: 74px;
+  --nav: 0px;
+  --tool-shadow: 0 2px 5px #15251912, 0 4px 16px #1525190e;
+  font: 14px/1.5 'Inter Variable', 'Noto Sans Thai Variable', 'Leelawadee UI', Tahoma, sans-serif;
+  color: var(--ink);
+  background: #fff;
+  -webkit-tap-highlight-color: transparent;
+}
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body, h1, h2, h3, p, ol { margin: 0; }
+h1 { font-size: 26px; line-height: 1.4; font-weight: 710; letter-spacing: -.5px; }
+h2 { font-size: 18px; font-weight: 680; }
+button, input, select, textarea { color: inherit; border: 0; background: none; font: inherit; }
+button, select, summary { cursor: pointer; padding: 0; }
+button:disabled { cursor: default; opacity: .55; }
+a { color: var(--route); text-decoration: none; }
+a, button { transition: color .15s, background-color .18s, box-shadow .18s; }
+:focus-visible { outline: 3px solid var(--green); outline-offset: 2px; }
+svg { flex-shrink: 0; vertical-align: middle; }
+button:active:not(:disabled, [data-glass-ready]) { filter: brightness(.93); }
+button[data-glass-host], a[data-glass-host] { transition: color .15s; }
+.app-header, .logo, .tabs, .tab-track, .tab-track > :is(a, button), .network, .identity {
+  display: flex; align-items: center;
+}
+.app-header {
+  height: var(--bar); padding: 0 30px; gap: 22px; background: white; white-space: nowrap;
+  border-bottom: 1px solid var(--edge); position: relative; z-index: 6;
+}
+.logo { font-weight: 810; color: var(--ink); font-size: 25px; letter-spacing: -1px; gap: 10px; }
+.venue { border-left: 1px solid var(--edge); padding-left: 21px; color: var(--muted); font-weight: 550; }
+.tabs { margin-inline: auto; font-size: 15px; font-weight: 600; color: var(--muted); }
+.tab-track {
+  gap: 3px; padding: 4px; border-radius: 28px; background: #eef3f0;
+  box-shadow: inset 0 1px 2px #1637230c; color: var(--muted);
+}
+.tab-track > :is(a, button) {
+  color: inherit; height: 40px; border-radius: 24px; justify-content: center; gap: 8px;
+  position: relative; padding: 0 16px; isolation: isolate; white-space: nowrap;
+}
+.tab-track > :is([aria-current=page], [aria-selected=true], [aria-checked=true]),
+.tab-track > :is(a,button):hover { color: var(--green); }
+.tab-track:not([data-glass-host]) > :is([aria-current=page], [aria-selected=true], [aria-checked=true]),
+.tab-track .tab-glass { background: white; box-shadow: 0 1px 5px #172b2021, 0 2px 10px #13392107; }
+.tab-glass { position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; }
+.tab-track[data-glass-moving] .tab-glass { opacity: 0; }
+.tab-track[data-glass-moving] button { transition: none; }
+.tab-track[data-glass-traveling] > button { color: var(--muted); }
+.network { gap: 7px; font-size: 13px; color: var(--green); font-weight: 570; }
+.network::before {
+  content: ''; width: 7px; height: 7px; background: #13b981; box-shadow: 0 0 0 3px #e0f6eb;
+  border-radius: 50%;
+}
+.network.offline { color: #ae5443; }
+.network.offline::before { background: #f27544; box-shadow: none; }
+.identity { min-width: 0; gap: 9px; font-weight: 560; color: var(--ink); }
+.identity > svg:first-child { width: 35px; height: 35px; padding: 8px; border-radius: 50%; color: var(--green); background: var(--light); }
+.identity small { display: block; line-height: 1.25; font-size: 11px; color: var(--route); }
+.identity span { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.cta, .continue, .soft-action {
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 999px; font-weight: 640; gap: 8px; padding: 8px 18px; min-height: 42px;
+}
+.cta, .continue { background: var(--green); color: white; }
+.cta:hover:not(:disabled), .continue:hover { background: #096d42; }
+.soft-action { color: #086d41; background: var(--light); }
+.soft-action:hover:not(:disabled) { background: #d3f0e1; }
+.field, .auth-form label { display: block; font-weight: 590; }
+.field :where(input:not([type=checkbox],[type=radio]), select, textarea), .auth-form :is(input, select) {
+  display: block; width: 100%; min-width: 0; max-width: 100%; margin-top: 6px;
+  padding: 10px 13px; font-size: 15px; font-weight: 470; color: var(--ink); text-overflow: ellipsis;
+  border: 1px solid transparent; border-radius: 12px; min-height: 44px; background: var(--soft);
+  transition: background-color .16s, box-shadow .16s, border-color .16s;
+}
+input[type=hidden] { display: none !important; }
+.field :is(input, select, textarea):not([type=checkbox],[type=radio]):focus, .auth-form :is(input,select):focus {
+  outline: none; background: white; border-color: var(--green); box-shadow: 0 0 0 3px var(--light);
+}
+input[type=checkbox], input[type=radio] { accent-color: var(--green); }
+.alert { display: flex; gap: 9px; align-items: flex-start; padding: 12px 14px; border-radius: 12px; font-size: 14px; }
+.alert.error { background: #ffefec; color: var(--danger); }
+.alert.success { background: var(--light); color: var(--route); }
+@keyframes sheet-enter { from { opacity: 0; transform: translateY(16px); } }
+@keyframes row-enter { from { opacity: 0; transform: translateY(6px); } }
+@keyframes busy-spin { to { transform: rotate(1turn); } }
+
+/* The sign-in and search screens use the same split workspace as HosMove's planner. */
+.auth-layout { display: grid; grid-template-columns: clamp(415px, 34vw, 504px) minmax(0, 1fr); }
+.auth-panel {
+  min-height: calc(100vh - var(--bar)); min-height: calc(100dvh - var(--bar)); background: white;
+  display: flex; align-items: center; padding: 40px clamp(30px, 3.25vw, 52px); min-width: 0;
+  box-shadow: 3px 0 18px #234d6110; position: relative; z-index: 1;
+}
+.auth-content { width: 100%; min-width: 0; animation: sheet-enter .18s ease-out; overflow-wrap: anywhere; }
+.auth-panel h1 { font-size: 28px; }
+.auth-sub { color: var(--muted); margin: 6px 0 26px; font-size: 15px; }
+.auth-panel .alert { margin-block: 14px; animation: row-enter .16s ease-out; }
+.auth-form label { margin-top: 18px; }
+.auth-form :is(input, select) { height: 48px; }
+.auth-form input[name=code], .auth-form input[name=recovery] {
+  font-size: 20px; letter-spacing: .18em; text-align: center; font-variant-numeric: tabular-nums;
+}
+.auth-panel :is(.cta, .continue) { margin-top: 24px; width: 100%; font-size: 16px; min-height: 52px; gap: 9px; }
+.auth-panel .hint { margin-top: 7px; font-size: 13px; color: var(--muted); line-height: 1.55; }
+.auth-panel .foot { margin-top: 18px; color: var(--muted); font-size: 12px; text-align: center; }
+.auth-panel .altlink { margin-top: 20px; font-weight: 600; color: var(--route); display: block; text-align: center; }
+.auth-panel .altlink:hover { text-decoration: underline; }
+.auth-form[aria-busy=true] button[type=submit]::after {
+  content: ''; width: 17px; height: 17px; border: 2px solid #ffffff80; border-top-color: white;
+  border-radius: 50%; animation: busy-spin .7s linear infinite;
+}
+.auth-form[aria-busy=true] button[type=submit] > svg { display: none; }
+.auth-layout .campus {
+  position: sticky; top: 0; overflow: hidden; height: calc(100vh - var(--bar)); height: calc(100dvh - var(--bar));
+  background: #e7f3ea;
+}
+.campus > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+@media (max-height: 855px) { :root { --bar: 62px; } }
+@media (max-width: 1160px) {
+  .app-header { gap: 16px; padding-inline: 22px; }
+  .app-header:not(.auth-header) .venue { display: none; }
+  .tabs > .tab-track > :is(a, button) { padding-inline: 10px; }
+}
+@media (max-width: 990px) {
+  .identity span { display: none; }
+  .network { font-size: 0; gap: 0; }
+  .tabs { font-size: 14px; }
+}
+@media (max-width: 820px) {
+  :root { --bar: calc(54px + env(safe-area-inset-top)); --nav: calc(61px + env(safe-area-inset-bottom)); }
+  .app-header { position: sticky; top: 0; padding: env(safe-area-inset-top) 16px 0; gap: 12px; }
+  .logo { font-size: 19px; gap: 7px; }
+  .logo > svg, .identity > svg:first-child { width: 30px; height: 30px; }
+  .tabs {
+    position: fixed; bottom: 0; inset-inline: 0; margin: 0; height: var(--nav); border-top: 1px solid var(--edge);
+    padding: 0 8px env(safe-area-inset-bottom); background: white; justify-content: center; overflow: clip;
+  }
+  .tabs .tab-track { width: min(100%, 560px); padding: 3px; gap: 2px; }
+  .tabs > .tab-track > :is(a,button) {
+    height: 46px; font-size: 12px; gap: 2px; flex-direction: column; flex: 1; min-width: 0; padding-inline: 2px;
+  }
+  .tabs :is([aria-current=page],[aria-selected=true]) svg { stroke-width: 2.5; }
+  .auth-header .venue { font-size: 12px; padding-left: 12px; overflow: hidden; text-overflow: ellipsis; }
+  .auth-layout { display: flex; flex-direction: column; min-height: calc(100svh - var(--bar)); }
+  .auth-layout .campus { order: -1; position: relative; height: clamp(174px, 29svh, 290px); flex: 1 0 auto; }
+  .auth-panel {
+    min-height: auto; padding: 24px 22px max(28px, env(safe-area-inset-bottom)); border-radius: 24px 24px 0 0;
+    margin-top: -22px; box-shadow: 0 -4px 16px #17382e10;
+  }
+  .auth-content { max-width: 480px; margin-inline: auto; }
+  .auth-panel h1 { font-size: 23px; }
+  .auth-sub { margin-bottom: 18px; font-size: 14px; }
+  .auth-form label { margin-top: 14px; }
+  .field :is(input, select, textarea), .auth-form :is(input,select) { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce), print {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+@media print {
+  .auth-layout { display: block; }
+  .auth-panel { min-height: 0; box-shadow: none; padding: 20px; }
+  .auth-panel :is(.cta, .continue, .altlink), .campus, .tabs, [data-glass-host] > canvas { display: none; }
+}

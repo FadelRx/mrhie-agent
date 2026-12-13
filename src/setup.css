@@ -1,0 +1,214 @@
+/* The two views share the local MedReconcile header, controls and type. */
+.agent-page {
+  --pad: clamp(15px, 2.4vw, 24px);
+  max-width: 1040px;
+  margin: auto;
+  padding: clamp(16px, 3vw, 34px) clamp(14px, 3vw, 28px) calc(var(--nav) + 26px);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.agent-page :is(input,select,button,summary) { scroll-margin-block: calc(var(--bar) + 12px) calc(var(--nav) + 125px) }
+.agent-header .identity span { max-width: 180px }
+.agent-header .network.pending { color: var(--muted) }
+.agent-header .network.pending::before { background: #acbdb4; box-shadow: none }
+.agent-page :is(.view-title,.section-title,.action-row,.chk,.save,summary,.feedback,.tag) {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.agent-page :is(.view-title,.section-title,.action-row) { flex-wrap: wrap }
+.view-title { justify-content: space-between; margin-bottom: 20px }
+.agent-page .view-title p { margin-top: 3px }
+.note { font-size: 13px; color: var(--muted); font-weight: 440; line-height: 1.6 }
+.note strong { font-weight: 620; color: var(--ink) }
+.agent-page :is(.section-title,summary) > svg:first-child { color: var(--green) }
+.section-title :is(.tag,.step-badge) { margin-left: auto }
+.agent-panel {
+  min-width: 0;
+  background: white;
+  border: 1px solid var(--edge);
+  border-radius: 16px;
+  padding: var(--pad);
+}
+.agent-panel + .agent-panel, .connections + .agent-panel { margin-top: 16px }
+.connections, .row, .fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0,1fr));
+  gap: 16px;
+}
+.connections .agent-panel { display: flex; flex-direction: column; margin: 0 }
+.connections .fields { flex: 1; align-content: start }
+.fields { grid-template-columns: minmax(0,1fr); gap: 14px; margin-top: 14px }
+.fields .row { gap: 12px }
+.row.host { grid-template-columns: minmax(0,1fr) 88px }
+.row.sample { grid-template-columns: 155px minmax(0,1fr) auto; align-items: center; gap: 22px }
+.row.advanced { grid-template-columns: repeat(3,minmax(0,1fr)) }
+.agent-page .field { display: block; font-size: 13px; font-weight: 560; min-width: 0 }
+.agent-page .field :is(select,input) { min-height: 42px; margin-top: 5px; padding: 10px 12px; font-size: 14px; font-weight: 450; width: 100% }
+.agent-page input::placeholder { color: #687872 }
+.agent-page .field + .note { margin-top: -6px }
+.agent-page .tag {
+  width: fit-content;
+  padding: 4px 10px;
+  border-radius: 20px;
+  font-size: 12px;
+  font-weight: 590;
+  line-height: 1.5;
+  gap: 5px;
+}
+.agent-page .ok { color: var(--route); background: var(--light) }
+.agent-page .bad { color: #a33422; background: #fff2ed }
+.agent-page .run { color: #815419; background: #fff6e6 }
+.agent-page .mutedtag { color: var(--muted); background: var(--soft) }
+.step-badge.done .mutedtag, .step-badge:not(.done) .ok { display: none }
+.agent-page .status {
+  display: none;
+  padding: 11px 14px;
+  border-radius: 10px;
+  margin-top: 12px;
+  font-size: 13px;
+  font-weight: 540;
+}
+.agent-page .status.show { display: flex; align-items: center; gap: 10px }
+.agent-page .status.run::before {
+  content: '';
+  width: 14px;
+  height: 14px;
+  border: 2px solid #e8d4b7;
+  border-top-color: currentColor;
+  border-radius: 50%;
+  flex: none;
+}
+.agent-page button:is(.cta,.soft-action) { width: auto; min-height: 42px; font-size: 14px }
+.agent-page button.cta { padding-inline: 22px }
+.agent-page button:disabled { opacity: .5; cursor: default }
+.connections button.soft-action { margin-top: 16px; width: 100% }
+.agent-page .test-heading { margin-bottom: 10px }
+.agent-page .chk { cursor: pointer; font-size: 14px; font-weight: 550; gap: 11px; min-height: 42px }
+.chk small { display: block; color: var(--muted); font-size: 12px; font-weight: 430; margin-top: 2px }
+.chk input { margin: 0; width: 19px; height: 19px; accent-color: var(--green); flex: none; cursor: pointer }
+.chk.push input { accent-color: #a33422 }
+.chk.push input:checked + span { color: #a33422 }
+.chk input[role=switch] {
+  appearance: none;
+  width: 42px;
+  height: 25px;
+  border-radius: 22px;
+  padding: 3px;
+  border: 0;
+  background: #b7c2bc;
+}
+.chk input[role=switch]::before {
+  content: '';
+  display: block;
+  height: 19px;
+  width: 19px;
+  background: white;
+  border-radius: 50%;
+  box-shadow: 0 1px 4px #17392d36;
+}
+.chk input[role=switch]:checked { background: var(--green) }
+.chk input[role=switch]:checked::before { transform: translateX(17px) }
+.agent-page :is(.chk input,summary):focus-visible { outline: 2px solid var(--green); outline-offset: 3px }
+.agent-page .advanced-settings { margin-top: 16px; border-top: 1px solid var(--edge) }
+.agent-page summary {
+  cursor: pointer;
+  color: var(--green);
+  font-weight: 600;
+  padding-top: 14px;
+  list-style: none;
+}
+.agent-page summary::-webkit-details-marker { display: none }
+.agent-page summary svg:last-child { margin-left: auto }
+.agent-page details[open] summary svg:last-child { transform: rotate(-180deg) }
+.agent-page .save {
+  position: sticky;
+  z-index: 3;
+  bottom: var(--nav);
+  padding: 14px 0;
+  justify-content: space-between;
+  margin-top: 10px;
+  background: #fffffff0;
+  border-top: 1px solid var(--edge);
+  backdrop-filter: blur(12px);
+}
+.save button { flex-shrink: 0; margin-left: auto }
+.save .status.show { margin-top: 0 }
+.save .status.show + .feedback { display: none }
+.feedback svg { color: var(--green) }
+.agent-page .jobrow, .agent-page .testjob { border-top: 1px solid var(--edge); margin-top: 18px; padding-top: 18px }
+.agent-page h3 { font-size: 16px; font-weight: 650 }
+.agent-page .section-title + .note { margin-top: 6px }
+.agent-page .kpis { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); margin: 20px 0 }
+.kpis > div { padding: 0 var(--pad) }
+.kpis > div:first-child { padding-left: 0 }
+.kpis > div + div { border-left: 1px solid var(--edge) }
+.kpis dt { font-size: 13px; font-weight: 550 }
+.kpis dd { font-size: clamp(20px, 2.3vw, 27px); line-height: 1.3; font-weight: 680; margin: 4px 0 0 }
+.kpis .highlight { color: var(--green) }
+.kpis .warning { color: #a33422 }
+.tbl { font-size: 13px; width: 100%; text-align: right; border-collapse: collapse; margin-top: 14px }
+.tbl th,.tbl td { padding: 9px 4px; border-bottom: 1px solid var(--edge) }
+.tbl th { font-weight: 600 }
+.tbl :is(th,td):first-child { text-align: left; padding-left: 0 }
+.agent-page .sync-actions { margin-top: 16px }
+.agent-page .sync-actions .chk { margin-right: auto }
+.agent-page .sync-actions + .note { margin-top: 8px }
+.agent-page .logbox {
+  margin: 14px 0 0;
+  background: var(--soft);
+  border-radius: 12px;
+  padding: 16px;
+  font: 13px/1.75 ui-monospace, Consolas, 'Noto Sans Thai Variable', monospace;
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  scrollbar-width: thin;
+}
+.agent-page .progress { margin-top: 17px; font-size: 13px; font-weight: 570 }
+.agent-page .pbar { height: 8px; background: var(--soft); border-radius: 10px; overflow: hidden; margin-top: 7px }
+.agent-page .pbar i { display: block; height: 100%; border-radius: inherit; background: var(--green) }
+.agent-page .empty { padding: 25px 0; text-align: center; color: var(--muted) }
+@media (prefers-reduced-motion: no-preference) {
+  .agent-page [role=tabpanel],.agent-page .testjob,.agent-page .status.show,.agent-page details[open] > .fields {
+    animation: sheet-enter .16s ease-out;
+  }
+  .agent-page summary svg:last-child { transition: transform .16s }
+  .agent-page .pbar i { transition: width .55s ease-out }
+  .agent-page .status.run::before { animation: busy-spin .8s linear infinite }
+  .chk input[role=switch] { transition: background-color .18s }
+  .chk input[role=switch]::before { transition: transform .26s cubic-bezier(.25,1.5,.5,1) }
+  .chk input[role=switch]:active::before { scale: 1.08 }
+}
+@media (max-width: 820px) {
+  .agent-header .network { margin-left: auto; font-size: 12px; gap: 7px }
+  .agent-header .identity { display: none }
+  .agent-page h1 { font-size: 22px }
+  .agent-page h2 { font-size: 16px }
+  .view-title { margin-bottom: 14px }
+  .connections { grid-template-columns: minmax(0,1fr) }
+  .agent-page .row.sample { gap: 14px }
+  .agent-page .field :is(input,select) { font-size: 16px }
+  .agent-page .save { padding-block: 10px }
+}
+@media (max-width: 640px) {
+  .agent-page .row:not(.host) { grid-template-columns: minmax(0,1fr); gap: 12px }
+  .agent-page .row.advanced { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .agent-page .kpis { grid-template-columns: repeat(2,minmax(0,1fr)); row-gap: 14px; margin-block: 16px }
+  .kpis > div:nth-child(3) { border-left: 0; padding-left: 0 }
+  .kpis dt,.note,.tbl { font-size: 12px }
+  .tbl { table-layout: fixed }
+  .agent-page .save { flex-direction: column-reverse }
+  .agent-page .save .feedback { display: none }
+  .agent-page .save :is(button.cta,.status) { width: 100% }
+  .agent-page .save .status { max-height: 96px; overflow: auto }
+  .agent-page .sync-actions .chk { flex-basis: 100% }
+  .sync-actions button { flex: 1; white-space: nowrap }
+  .agent-page .sync-actions button:is(.soft-action,.cta) { padding-inline: 10px; font-size: 13px }
+}
+@media (max-width: 400px) {
+  .agent-page .section-title { gap: 6px }
+  .agent-page .tag { font-size: 11px; padding: 3px 7px }
+  .agent-page .section-title > :is(.tag,.step-badge) { margin-left: 0 }
+  .agent-page .row.advanced { grid-template-columns: minmax(0,1fr) }
+}

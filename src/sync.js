@@ -12,7 +12,7 @@ const path = require('path');
 const mysql = require('mysql2/promise');
 const { runJob } = require('./runner');
 const { fetchPacks } = require('./pack');
-const { pushItems } = require('./push');
+const { pushItems, batchResult } = require('./push');
 
 const STATE_PATH = process.env.AGENT_STATE || path.join(__dirname, '..', '.sync-state.json');
 const PACK_PATH  = process.env.AGENT_PACK  || path.join(__dirname, '..', '.query-pack.json');
@@ -22,26 +22,36 @@ function loadState() {
   try { return JSON.parse(fs.readFileSync(STATE_PATH, 'utf8')); } catch { return {}; }
 }
 function saveState(s) {
-  try { fs.writeFileSync(STATE_PATH, JSON.stringify(s, null, 2)); }
-  catch (e) { console.error('[agent] save state failed:', e.message); }
+  fs.writeFileSync(STATE_PATH, JSON.stringify(s, null, 2));
+}
+
+// HOSxP ใช้วันปฏิทินไทย (UTC+7) แม้ Agent รันใน container ที่ตั้งเวลา UTC
+// แทนวันนั้นด้วยเวลา 00:00 UTC เพื่อให้ทุกจุดตัด YYYY-MM-DD ได้เหมือนกัน
+function bangkokCutoff(instant, days) {
+  const d = new Date(instant.getTime() + 7 * 60 * 60 * 1000);
+  d.setUTCHours(0, 0, 0, 0);
+  d.setUTCDate(d.getUTCDate() - days);
+  return d;
+}
+
+function parseBatchSize(value) {
+  const size = value == null || value === '' ? 200 : Number(value);
+  if (!Number.isSafeInteger(size) || size < 1) throw new Error('batchSize ต้องเป็นจำนวนเต็มบวก');
+  return size;
 }
 
 // คำนวณ cutoff ต่อ job (sync hint จาก pack ทับค่า default ใน config.json ได้)
 //   incremental + มี watermark -> cutoff = watermark - overlapDays
 //   อื่น ๆ (full / รอบแรก / --full) -> cutoff = วันนี้ - sinceDays
-function computeCutoff(cfg, pack, jobState, forceFull) {
+function computeCutoff(cfg, pack, jobState, forceFull, now = new Date()) {
   const sync = { ...(cfg.sync || {}), ...(pack.sync || {}) };
   const mode = forceFull ? 'full' : (sync.mode || 'incremental');
   if (mode === 'incremental' && jobState.lastSyncStartedAt) {
     const overlap = (sync.overlapDays != null) ? sync.overlapDays : 2;
-    const d = new Date(jobState.lastSyncStartedAt);
-    d.setDate(d.getDate() - overlap);
-    return { mode: 'incremental', cutoff: d };
+    return { mode: 'incremental', cutoff: bangkokCutoff(new Date(jobState.lastSyncStartedAt), overlap) };
   }
   const days = sync.sinceDays || 180;
-  const d = new Date();
-  d.setDate(d.getDate() - days);
-  return { mode: 'full', cutoff: d };
+  return { mode: 'full', cutoff: bangkokCutoff(now, days) };
 }
 
 // รัน task แบบจำกัด concurrency (คืน {__error} แทนการ throw เพื่อไม่ให้ล้มทั้งรอบ)
@@ -66,7 +76,7 @@ async function connectHosxp(cfg) {
     host: cfg.hosxp.host, port: cfg.hosxp.port || 3306,
     user: cfg.hosxp.user, password: cfg.hosxp.password,
     database: cfg.hosxp.database, charset: 'utf8',
-    dateStrings: false,
+    dateStrings: ['DATE'],          // วันเกิด/visit/นัด/แล็บ ส่งเป็น YYYY-MM-DD ไม่แปลงเที่ยงคืนไทยเป็น UTC
     namedPlaceholders: true,        // ให้ใช้ :hn / :cid / :since ใน SQL ของ pack ได้
   });
   // เกราะกัน HOSxP รพช.เครื่องเล็ก: ตัดคิวรี่ที่หลุดวิ่งนานเกินที่ "ฝั่ง server" (MariaDB max_statement_time = วินาที)
@@ -82,10 +92,10 @@ async function connectHosxp(cfg) {
 // retry เฉพาะที่มีโอกาสหายเอง: network error / 429 (rate limit) / 5xx — 4xx อื่น (key ผิด,
 // batch ใหญ่เกิน) retry ไปก็ล้มเหมือนเดิม. backoff ช่วยคลายจังหวะชนกับ รพ. อื่นที่ส่งเวลาเดียวกัน
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function pushWithRetry(hub, hospitalCode, job, batch) {
+async function pushWithRetry(hub, hospitalCode, job, batch, sync) {
   const waits = [5000, 15000, 45000];
   for (let a = 0; ; a++) {
-    try { return await pushItems(hub, hospitalCode, job, batch); }
+    try { return await pushItems(hub, hospitalCode, job, batch, sync); }
     catch (e) {
       const retryable = !e.status || e.status === 429 || e.status >= 500;
       if (!retryable || a >= waits.length) throw e;
@@ -100,30 +110,34 @@ async function runOneJob(conn, cfg, pack, state, forceFull) {
   const job = pack.job || 'default';
   const runStart = new Date();
   const jobState = (state.jobs && state.jobs[job]) || {};
-  const { mode, cutoff } = computeCutoff(cfg, pack, jobState, forceFull);
+  const { mode, cutoff } = computeCutoff(cfg, pack, jobState, forceFull, runStart);
   const since = cutoff.toISOString().slice(0, 10);
   console.log(`[agent] job=${job} v${pack.version ?? '?'}  mode=${mode}  ตั้งแต่=${since}`);
 
   const mapLimit = makeMapLimit(cfg.sync && cfg.sync.concurrency || 4);
   progress = { job, phase: 'build', done: 0, total: 0 };
-  const { items, total, errors, skipped } = await runJob(conn, pack, cfg, since, mapLimit, cfg._maxKeys,
+  const sample = cfg._maxKeys != null;
+  const size = parseBatchSize(cfg.sync?.batchSize);
+  const { items, total, errors, skipped, driverTotal } = await runJob(conn, pack, cfg, since, mapLimit, cfg._maxKeys,
     (done, all) => { progress = { job, phase: 'build', done, total: all }; });
   console.log(`[agent] job=${job} keys=${total} build_errors=${errors} skipped=${skipped} -> push ${items.length}`);
 
   // push เป็น batch — ล้มชั่วคราว (network/429/5xx เช่นชนกับ รพ. อื่นที่ส่งเวลาเดียวกัน) จะ retry ให้
-  const size = (cfg.sync && cfg.sync.batchSize) || 200;
   let pushed = 0, ingested = 0, pushFailed = false;
   progress = { job, phase: 'push', done: 0, total: items.length };
   for (let i = 0; i < items.length; i += size) {
     const batch = items.slice(i, i + size);
     try {
-      const r = await pushWithRetry(cfg.hub, cfg.hospitalCode, job, batch);
-      const accepted = Number.isSafeInteger(r?.ingested) ? r.ingested : 0;
+      const incomplete = errors > 0 || skipped > 0 || pushFailed;
+      const sync = sample ? 'sample' : incomplete ? 'partial'
+        : i + batch.length === items.length ? 'success' : 'running';
+      const receipt = await pushWithRetry(cfg.hub, cfg.hospitalCode, job, batch, sync);
+      const result = batchResult(receipt, batch.length);
       pushed += batch.length;
-      ingested += accepted;
-      if (accepted !== batch.length || r?.errors?.length || r?.status === 'partial' || r?.status === 'failed') {
+      ingested += result.ingested;
+      if (!result.ok) {
         pushFailed = true;
-        console.warn(`[agent] job=${job} hub รับเข้า ${accepted}/${batch.length} ไม่ครบ`);
+        console.warn(`[agent] job=${job} hub รับเข้า ${result.ingested}/${batch.length} ไม่ครบ`);
       }
     } catch (e) {
       pushFailed = true;
@@ -131,23 +145,23 @@ async function runOneJob(conn, cfg, pack, state, forceFull) {
     }
     progress = { job, phase: 'push', done: Math.min(i + size, items.length), total: items.length };
   }
-  const ok = errors === 0 && !pushFailed;
+  const ok = errors === 0 && skipped === 0 && !pushFailed && ingested === total;
   console.log(`[agent] job=${job} done  push=${pushed} ingested=${ingested}`);
 
   // สรุปผลรอบนี้ (ให้หน้าสถานะอ่าน) — เก็บเสมอไม่ว่าสำเร็จหรือล้ม
   const lastRun = {
     at: runStart.toISOString(), mode, since,
-    keys: total, built: items.length, buildErrors: errors, skipped,
-    pushed, ingested, ok,
+    keys: total, driverTotal, built: items.length, buildErrors: errors, skipped,
+    pushed, ingested, ok, sample, status: ok ? 'success' : ingested > 0 ? 'partial' : 'failed',
     tookMs: Date.now() - runStart.getTime(),
   };
 
   // ทั้ง build และ push ต้องครบก่อนเลื่อน watermark เพื่อให้รอบหน้าดึงช่วงเดิมเมื่อมีข้อผิดพลาด
   state.jobs = state.jobs || {};
-  if (ok) {
+  if (ok && !sample) {
     state.jobs[job] = { ...jobState, lastSyncStartedAt: runStart.toISOString(), lastSuccessAt: new Date().toISOString(), lastRun };
   } else {
-    console.warn(`[agent] job=${job} build หรือ push มีปัญหา — ไม่เลื่อน watermark`);
+    console.warn(`[agent] job=${job} ${sample ? 'ส่งตัวอย่าง' : 'รอบไม่ครบ'} — ไม่เลื่อน watermark`);
     state.jobs[job] = { ...jobState, lastRun };
   }
   return ok;
@@ -179,17 +193,27 @@ async function runSync(cfg, forceFull, onlyJob) {
 
     const conn = await connectHosxp(cfg);
     const state = loadState();
+    let allOk = true;
     try {
       for (const pack of jobs) {
-        try { await runOneJob(conn, cfg, pack, state, forceFull); }
-        catch (e) { console.error(`[agent] job=${pack.job} fatal: ${e.message}`); }
+        try {
+          const ok = await runOneJob(conn, cfg, pack, state, forceFull);
+          if (!ok) allOk = false;
+        } catch (e) {
+          allOk = false;
+          const job = pack.job || 'default';
+          const lastRun = { at: new Date().toISOString(), ok: false, status: 'failed', sample: cfg._maxKeys != null };
+          state.jobs ||= {};
+          state.jobs[job] = { ...state.jobs[job], lastRun };
+          console.error(`[agent] job=${job} fatal: ${e.message}`);
+        }
         saveState(state);             // บันทึกหลังจบแต่ละ job (กันสูญหายถ้า job ถัดไปล้ม)
       }
     } finally {
       await conn.end();
     }
     console.log(`[agent] sync end  (${((Date.now() - t0) / 1000).toFixed(1)}s)`);
-    return true;
+    return allOk;
   } finally {
     running = false;
     progress = null;
@@ -198,6 +222,6 @@ async function runSync(cfg, forceFull, onlyJob) {
 
 module.exports = {
   runSync, isRunning, getProgress, connectHosxp,
-  loadState, saveState, computeCutoff, makeMapLimit,
+  loadState, saveState, computeCutoff, bangkokCutoff, parseBatchSize, makeMapLimit,
   STATE_PATH, PACK_PATH,
 };

@@ -33,19 +33,24 @@ function onFetch(ws, cfg, m) {
       ws.send(JSON.stringify({ t: 'result', rid: m.rid, enc }));
     })
     .catch((e) => {
-      console.error(`[ws] fetch ${m.cid} ล้ม: ${e.message}`);
-      try { ws.send(JSON.stringify({ t: 'error', rid: m.rid, error: e.message })); } catch {}
+      const error = e.message === 'required dataset unavailable' ? e.message : 'fetch failed';
+      console.error('[ws] fetch:', error);
+      try { ws.send(JSON.stringify({ t: 'error', rid: m.rid, error })); } catch {}
     });
 }
 
-// ตอบคำสั่ง auth จาก hub: ตรวจ HOSxP login (opduser.passweb) -> ส่งผล { ok, name } กลับตาม rid
-//   ไม่เข้ารหัส E2E: ผลลัพธ์ไม่มี PII (แค่ ok + ชื่อผู้ใช้) และรหัสส่งมาเป็น md5 อยู่แล้ว
+// ส่งเฉพาะผลยืนยันตัวตนและชื่อบัญชีที่ Hub ใช้ผูก 2FA ไม่ส่งแถว opduser หรือรายละเอียดข้อผิดพลาด
 function onAuth(ws, cfg, m) {
   handleAuth(cfg, m)
-    .then((r) => { try { ws.send(JSON.stringify({ t: 'result', rid: m.rid, ...r })); } catch {} })
-    .catch((e) => {
-      console.error(`[ws] auth ${m.loginname} ล้ม: ${e.message}`);
-      try { ws.send(JSON.stringify({ t: 'error', rid: m.rid, error: e.message })); } catch {}
+    .then((r) => {
+      const result = r.ok
+        ? { ok: true, name: r.name, loginname: r.loginname }
+        : { ok: false, disabled: r.disabled || undefined };
+      ws.send(JSON.stringify({ t: 'result', rid: m.rid, ...result }));
+    })
+    .catch(() => {
+      console.error('[ws] auth failed');
+      try { ws.send(JSON.stringify({ t: 'error', rid: m.rid, error: 'auth failed' })); } catch {}
     });
 }
 

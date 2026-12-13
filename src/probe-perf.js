@@ -3,18 +3,18 @@
 //  EXPLAIN บอกแค่ "ใช้ index มั้ย" แต่ไม่บอก runtime cost ของคนไข้ประวัติยาว
 //  สคริปต์นี้รัน driver -> เอา cid จำนวนหนึ่ง -> จับเวลาทุก dataset ต่อคน
 //
-//  ใช้:  NODE_PATH=node_modules node src/probe-perf.js --limit 25
+//  ใช้ในระบบทดสอบ: node src/probe-perf.js --limit 25   (อ่าน medrecon จาก cache ของ Agent)
+//        ... --pack <ไฟล์.json>        (เลือก pack แทน cache)
 //        ... --since 2026-06-15        (กำหนด cutoff ของ driver)
 //
-//  *** PII-safe: พิมพ์เฉพาะ hn (เลขภายใน), เวลา(ms), จำนวนแถว — ไม่พิมพ์ชื่อ/cid/ค่า lab ***
+//  แสดงเฉพาะลำดับตัวอย่าง เวลา และจำนวนแถว ไม่พิมพ์ HN/CID
 // ============================================================================
 const fs = require('fs');
-const path = require('path');
 const mysql = require('mysql2/promise');
 const { renderSql, resolveBinds } = require('./pack');
 const { buildContext } = require('./runner');
+const { bangkokCutoff, PACK_PATH } = require('./sync');
 const { loadConfig } = require('./config');
-const PACK_PATH   = process.env.AGENT_PACK   || path.join(__dirname, '..', '..', 'hub', 'packs', 'medrecon-hos3.json');
 
 function arg(name, def) { const i = process.argv.indexOf(name); return i >= 0 ? process.argv[i + 1] : def; }
 const hr = () => { const t = process.hrtime.bigint(); return () => Number(process.hrtime.bigint() - t) / 1e6; };
@@ -43,10 +43,12 @@ function units(pack) {
 
 (async () => {
   const cfg = loadConfig('probe-perf');
-  const pack = JSON.parse(fs.readFileSync(PACK_PATH, 'utf8'));
+  const raw = JSON.parse(fs.readFileSync(arg('--pack', PACK_PATH), 'utf8'));
+  const packs = Array.isArray(raw) ? raw : raw.packs || [raw];
+  const pack = packs.find(p => !p.on_demand && p.job === 'medrecon');
   const ctx = buildContext(pack, cfg);
   const limit = parseInt(arg('--limit', '25'), 10);
-  const since = arg('--since') || (() => { const d = new Date(); d.setDate(d.getDate() - ((cfg.sync && cfg.sync.sinceDays) || 1)); return d.toISOString().slice(0, 10); })();
+  const since = arg('--since') || bangkokCutoff(new Date(), cfg.sync?.sinceDays || 1).toISOString().slice(0, 10);
 
   const conn = await mysql.createConnection({
     host: cfg.hosxp.host, port: cfg.hosxp.port || 3306,
@@ -67,17 +69,20 @@ function units(pack) {
     const hnDs = (pack.datasets || []).find(d => d.name === 'hn');
     const qs = units(pack).filter(u => u.label !== 'hn');
 
-    const perPatient = [];          // { hn, total, slow:[{label,ms,rows}] }
-    const aggByQuery = {};          // label -> { total, max, maxHn, count }
+    let worst;
+    let skipped = 0;
+    const aggByQuery = {};
 
     for (let n = 0; n < sample.length; n++) {
       const cid = sample[n].cid;
       // resolve hn (ไม่นับเป็นภาระหลัก)
       const hnBind = resolveBinds(hnDs.bind, { key: cid, since, cfg: ctx.cfg });
       const [hnRows] = await conn.query(renderSql(hnDs.sql, ctx.idents), hnBind);
-      if (!hnRows.length) continue;
-      const hn = hnRows[0].hn;
-      const prev = { hn: [{ hn }] };
+      if (!hnRows.length || (Object.hasOwn(hnRows[0], 'verified_cid') && !hnRows[0].verified_cid)) {
+        skipped++;
+        continue;
+      }
+      const prev = { hn: hnRows }; // retain verified_cid for multi-HN packs as well as the legacy hn
 
       let ptotal = 0; const slow = [];
       for (const u of qs) {
@@ -85,38 +90,32 @@ function units(pack) {
         const binds = resolveBinds(u.bind, { key: cid, since, cfg: ctx.cfg, prev });
         const { rows, ms, timedOut } = await timed(conn, sql, binds);
         ptotal += ms;
-        const a = aggByQuery[u.label] || (aggByQuery[u.label] = { total: 0, max: 0, maxHn: null, count: 0, timeouts: 0 });
-        a.total += ms; a.count++; if (timedOut) a.timeouts++; if (ms > a.max) { a.max = ms; a.maxHn = hn; }
-        if (timedOut) slow.push({ label: u.label, ms, rows: 'TIMEOUT' });
-        else if (ms >= 200) slow.push({ label: u.label, ms, rows: rows.length });
+        const a = aggByQuery[u.label] || (aggByQuery[u.label] = { total: 0, max: 0, count: 0, timeouts: 0 });
+        a.total += ms; a.count++; if (timedOut) a.timeouts++; a.max = Math.max(a.max, ms);
+        if (timedOut || ms >= 200) slow.push({ label: u.label, ms, sql, binds, rows: timedOut ? 'TIMEOUT' : rows.length });
       }
-      perPatient.push({ hn, total: ptotal, slow });
+      if (!worst || ptotal > worst.total) worst = { sampleNo: n + 1, total: ptotal, slow };
       const flag = ptotal >= 1000 ? '  🐢' : '';
-      process.stdout.write(`  #${String(n + 1).padStart(2)} hn=${String(hn).padEnd(8)} total=${ptotal.toFixed(0).padStart(6)}ms${flag}` +
+      process.stdout.write(`  #${String(n + 1).padStart(2)} total=${ptotal.toFixed(0).padStart(6)}ms${flag}` +
         (slow.length ? '  ช้า: ' + slow.map(s => `${s.label} ${s.ms.toFixed(0)}ms/${s.rows}r`).join(', ') : '') + '\n');
     }
 
     // ---- สรุป ----
     console.log('\n=== สรุปตามคิวรี่ (เฉลี่ย/สูงสุดต่อคน) ===');
     Object.entries(aggByQuery).sort((a, b) => b[1].max - a[1].max).forEach(([label, a]) => {
-      console.log(`  ${label.padEnd(12)} avg=${(a.total / a.count).toFixed(0).padStart(6)}ms  max=${a.max.toFixed(0).padStart(6)}ms (hn=${a.maxHn})${a.timeouts ? `  ⏱️TIMEOUT×${a.timeouts}` : ''}`);
+      console.log(`  ${label.padEnd(12)} avg=${(a.total / a.count).toFixed(0).padStart(6)}ms  max=${a.max.toFixed(0).padStart(6)}ms${a.timeouts ? `  ⏱️TIMEOUT×${a.timeouts}` : ''}`);
     });
 
-    const worst = [...perPatient].sort((x, y) => y.total - x.total)[0];
-    console.log(`\n=== คนไข้ที่หนักสุด: hn=${worst.hn} รวม ${worst.total.toFixed(0)}ms ===`);
+    if (skipped) console.log(`[probe] ข้าม ${skipped} ตัวอย่างที่ไม่พบ HN หรือยืนยันข้อมูลไม่ครบ`);
+    if (!worst) { console.log('[probe] ไม่มีตัวอย่างสำหรับตรวจเวลา'); return; }
+    console.log(`\n=== ตัวอย่างที่ช้าที่สุด #${worst.sampleNo} รวม ${worst.total.toFixed(0)}ms ===`);
 
     // ANALYZE FORMAT=JSON คิวรี่ที่ช้าสุดของคนหนักสุด เพื่อชี้ตารางที่กิน rows
     if (worst.slow.length) {
       const top = worst.slow.sort((a, b) => b.ms - a.ms)[0];
-      const u = qs.find(q => q.label === top.label);
-      const hnBind = resolveBinds(hnDs.bind, { key: '', since, cfg: ctx.cfg });
-      const [hnRows] = await conn.query(`SELECT hn FROM ${ctx.idents.patient} WHERE hn = ? LIMIT 1`, [worst.hn]);
-      const prev = { hn: [{ hn: worst.hn }] };
-      const sql = renderSql(u.spec, ctx.idents);
-      const binds = resolveBinds(u.bind, { key: '', since, cfg: ctx.cfg, prev });
-      console.log(`\n--- ANALYZE ${top.label} (hn=${worst.hn}) ---`);
+      console.log(`\n--- ANALYZE ${top.label} ---`);
       try {
-        const [a] = await conn.query('ANALYZE FORMAT=JSON ' + sql, binds);
+        const [a] = await conn.query('ANALYZE FORMAT=JSON ' + top.sql, top.binds);
         const j = JSON.parse(a[0]['ANALYZE'] || a[0]['analyze'] || '{}');
         const walk = (node, depth) => {
           if (!node || typeof node !== 'object') return;
@@ -131,9 +130,9 @@ function units(pack) {
           for (const k of Object.keys(node)) walk(node[k], depth + (node.table ? 1 : 0));
         };
         walk(j.query_block, 0);
-      } catch (e) { console.log('   (ANALYZE ไม่ได้: ' + e.message + ')'); }
+      } catch { console.log('   (ANALYZE ไม่สำเร็จ)'); process.exitCode = 1; }
     }
   } finally {
     await conn.end();
   }
-})().catch(e => { console.error('[probe] fatal:', e.message); process.exit(1); });
+})().catch(() => { console.error('[probe] ตรวจเวลาไม่สำเร็จ'); process.exit(1); });

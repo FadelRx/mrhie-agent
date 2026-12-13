@@ -3,12 +3,15 @@
 const { loadConfig } = require('./src/config');
 const { handleFetch } = require('./src/ondemand');
 
-const cid = process.argv[2] || '0094011505897';
+const cid = String(process.argv[2] || '').trim();
+if (!/^\d{13}$/.test(cid)) {
+  console.error('ระบุ CID ตัวอย่าง 13 หลักจากระบบทดสอบ');
+  process.exit(2);
+}
 
 (async () => {
   const cfg = loadConfig();
-  console.log(`[probe] hub=${cfg.hub.url} hosxp=${cfg.hosxp.user}@${cfg.hosxp.host}:${cfg.hosxp.port}/${cfg.hosxp.database}`);
-  console.log(`[probe] fetch cid=${cid} ...`);
+  console.log('[probe] fetching test datasets');
   const t0 = Date.now();
   const { datasets } = await handleFetch(cfg, { cid });
   const ms = Date.now() - t0;
@@ -19,12 +22,11 @@ const cid = process.argv[2] || '0094011505897';
   console.log(`[probe] done in ${ms}ms — datasets keys: ${Object.keys(ds).join(', ')}`);
   for (const k of Object.keys(ds)) console.log(`   ${k}: ${summarize(ds[k])} rows`);
 
-  // โชว์ visit_no ที่เจอ (ไว้ seed index) — ไม่ใช่ PII
+  // รายงานเฉพาะจำนวนเพื่อให้ส่งผลทดสอบต่อได้โดยไม่ระบุผู้ป่วย
   const vn = new Set();
   for (const r of (ds.opd || [])) vn.add(`OPD:${r.visit_no}:${(r.visit_date instanceof Date ? r.visit_date.toISOString().slice(0,10) : r.visit_date)}`);
   for (const r of (ds.ipd || [])) vn.add(`IPD:${r.visit_no}:${(r.visit_date instanceof Date ? r.visit_date.toISOString().slice(0,10) : r.visit_date)}`);
-  console.log(`[probe] distinct visits (kind:visit_no:date):`);
-  for (const v of vn) console.log(`   ${v}`);
+  console.log(`[probe] distinct visits: ${vn.size}`);
   console.log(`[probe] lab types: ${(ds.labs || []).map(l => l.lab_type).join(', ') || '(none)'}`);
   process.exit(0);
-})().catch(e => { console.error('[probe] ERROR:', e.message); process.exit(1); });
+})().catch(() => { console.error('[probe] ดึงชุดข้อมูลทดสอบไม่สำเร็จ'); process.exit(1); });

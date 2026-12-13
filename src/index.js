@@ -7,7 +7,8 @@
 //
 //  รัน:  node src/index.js          (ตั้ง cron ตาม config + เปิดหน้าสถานะที่ :7070)
 //        node src/index.js --once   (รันรอบเดียวแล้วจบ — ไว้ทดสอบ)
-//        node src/index.js --full   (sync เต็ม เพิกเฉย watermark)
+//        node src/index.js --once --full   (sync เต็ม เพิกเฉย watermark)
+//        node src/index.js --once --limit 10   (ส่งตัวอย่างจริง ไม่เลื่อน watermark)
 //        node src/index.js --job medrecon   (รันเฉพาะบาง job)
 //        node src/index.js --setup  (เปิดเฉพาะหน้าตั้งค่า ไม่รัน cron)
 //
@@ -65,11 +66,19 @@ function acquireLock() {
   const ji = process.argv.indexOf('--job');
   const onlyJob = ji >= 0 ? process.argv[ji + 1] : null;
   const li = process.argv.indexOf('--limit');
-  if (li >= 0) cfg._maxKeys = parseInt(process.argv[li + 1], 10) || null;   // จำกัดจำนวนคนไข้ (smoke test)
+  const singleRun = once || !cfg.schedule?.enabled;
+  if (li >= 0) {
+    const limit = Number(process.argv[li + 1]);
+    if (!singleRun || !Number.isSafeInteger(limit) || limit < 1) {
+      console.error('[agent] กรุณาใช้ --once --limit <จำนวนเต็มบวก> เพื่อส่งตัวอย่างครั้งเดียว');
+      process.exit(1);
+    }
+    cfg._maxKeys = limit;
+  }
 
-  if (once || !(cfg.schedule && cfg.schedule.enabled)) {
-    await runSync(cfg, forceFull, onlyJob).catch(e => { console.error('[agent] fatal:', e.message); process.exit(1); });
-    process.exit(0);
+  if (singleRun) {
+    const ok = await runSync(cfg, forceFull, onlyJob).catch(e => { console.error('[agent] fatal:', e.message); return false; });
+    process.exit(ok ? 0 : 1);
   }
 
   // กันเปิดซ้อน (โหมด daemon เท่านั้น — --once/--setup ไม่ต้องล็อก): ถ้ามี agent daemon ตัวอื่นรันอยู่แล้ว

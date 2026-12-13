@@ -3,9 +3,9 @@
 //  ของแต่ละ รพ. เพื่อดูว่า "ใช้ index หรือวิ่งสแกนทั้งตาราง"
 //
 //  ใช้:  node src/explain.js                       (ดึง pack จาก Hub/cache)
-//        node src/explain.js --pack ../hub/packs/medrecon-hos3.json  (อ่าน pack จากไฟล์ ไม่พึ่ง Hub — เลือกไฟล์ตามเวอร์ชัน HOSxP)
+//        node src/explain.js --pack ../mrhie-hub/packs/medrecon-hos3.json  (อ่าน pack จากไฟล์ ไม่พึ่ง Hub)
 //        node src/explain.js --job medrecon        (เฉพาะงาน)
-//        node src/explain.js --cid 1234567890123 --hn 999999     (กำหนดค่า bind เอง)
+//        node src/explain.js --cid <test-cid> --hn <test-hn>     (เฉพาะข้อมูลสมมติ)
 //        node src/explain.js --since 2026-01-01    (กำหนดวัน cutoff ของ driver)
 //
 //  *** EXPLAIN ไม่ได้รันคิวรี่จริง — ปลอดภัยกับ production/slave ***
@@ -18,6 +18,7 @@ const path = require('path');
 const mysql = require('mysql2/promise');
 const { renderSql, resolveBinds, fetchPacks } = require('./pack');
 const { buildContext } = require('./runner');
+const { bangkokCutoff } = require('./sync');
 
 const PACK_PATH   = process.env.AGENT_PACK   || path.join(__dirname, '..', '.query-pack.json');
 const { loadConfig } = require('./config');
@@ -70,7 +71,7 @@ function loadPackFile(file) {
   const sampleCid = arg('--cid') || '0000000000000';
   const sampleHn = arg('--hn') || '0';
   const sinceArg = arg('--since');
-  const since = sinceArg || (() => { const d = new Date(); d.setDate(d.getDate() - ((cfg.sync && cfg.sync.sinceDays) || 180)); return d.toISOString().slice(0, 10); })();
+  const since = sinceArg || bangkokCutoff(new Date(), cfg.sync?.sinceDays || 180).toISOString().slice(0, 10);
 
   const { packs, source } = packFile
     ? { packs: loadPackFile(packFile), source: `file ${packFile}` }
@@ -90,14 +91,15 @@ function loadPackFile(file) {
     for (const pack of jobs) {
       const ctx = buildContext(pack, cfg);
 
-      const prev = { hn: [{ hn: sampleHn }] };   // ให้ bind $hn.hn ใช้ค่า placeholder
-      console.log(`=== job: ${pack.job} v${pack.version ?? '?'}  (placeholder cid=${sampleCid}, hn=${sampleHn}) ===`);
+      const prev = { hn: [{ hn: sampleHn, verified_cid: sampleCid }] };
+      const req = { opdVns: ['TEST_VN'], ipdAns: ['TEST_AN'] };
+      console.log(`=== job: ${pack.job} v${pack.version ?? '?'} ===`);
 
       for (const q of collectQueries(pack)) {
         let sql, binds;
         try {
           sql = renderSql(q.sqlSpec, ctx.idents);
-          binds = resolveBinds(q.bind, { key: sampleCid, since, cfg: ctx.cfg, prev });
+          binds = resolveBinds(q.bind, { key: sampleCid, since, cfg: ctx.cfg, prev, req });
           const [rows] = await conn.query('EXPLAIN ' + sql, binds);
           const { lines, warns } = summarizeExplain(rows);
           const flag = warns.length ? ` ⚠️  ${warns.length}` : ' ✓';
@@ -105,8 +107,9 @@ function loadPackFile(file) {
           lines.forEach(l => console.log(l));
           warns.forEach(w => console.log(`     ⚠️  ${w}`));
           totalWarns += warns.length;
-        } catch (e) {
-          console.log(`\n • ${q.label}  ✗ EXPLAIN ไม่ผ่าน: ${e.message}`);
+        } catch {
+          console.log(`\n • ${q.label}  ✗ EXPLAIN ไม่ผ่าน`);
+          process.exitCode = 1;
         }
       }
       console.log('');
@@ -115,4 +118,4 @@ function loadPackFile(file) {
     await conn.end();
   }
   console.log(`[explain] เสร็จ — รวมจุดเตือน ${totalWarns} จุด${totalWarns ? ' (ดู ⚠️ ด้านบน — พิจารณาสร้าง index ตาม docs/query-performance.md)' : ''}`);
-})().catch(e => { console.error('[explain] fatal:', e.message); process.exit(1); });
+})().catch(() => { console.error('[explain] ตรวจแผนคิวรี่ไม่สำเร็จ'); process.exit(1); });
