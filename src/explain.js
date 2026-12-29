@@ -55,14 +55,6 @@ function summarizeExplain(rows) {
   return { lines, warns };
 }
 
-// อ่าน pack จากไฟล์ local (รองรับ pack เดี่ยว, array, หรือ {packs:[...]})
-function loadPackFile(file) {
-  const body = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (Array.isArray(body)) return body;
-  if (body && Array.isArray(body.packs)) return body.packs;
-  return [body];
-}
-
 (async () => {
   const cfg = loadConfig();
   const onlyJob = arg('--job');
@@ -74,13 +66,14 @@ function loadPackFile(file) {
   const since = sinceArg || bangkokCutoff(new Date(), cfg.sync?.sinceDays || 180).toISOString().slice(0, 10);
 
   const { packs, source } = packFile
-    ? { packs: loadPackFile(packFile), source: `file ${packFile}` }
+    ? { packs: await require('./pack').readPackFile(cfg,packFile), source: `file ${packFile}` }
     : await fetchPacks(cfg, PACK_PATH);
   let jobs = packs;
   if (onlyJob) jobs = jobs.filter(p => (p.job || 'default') === onlyJob);
   console.log(`[explain] ${jobs.length} job(s) (${source}) · since=${since}\n`);
 
   const conn = await mysql.createConnection({
+    ...require('./managed').hosxpOptions(cfg.hosxp),
     host: cfg.hosxp.host, port: cfg.hosxp.port || 3306,
     user: cfg.hosxp.user, password: cfg.hosxp.password,
     database: cfg.hosxp.database, charset: 'utf8', namedPlaceholders: true,

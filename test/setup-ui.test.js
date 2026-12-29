@@ -81,3 +81,37 @@ test('setup tabs preserve fields, sample upload requires confirmation and progre
   context.renderStatus({ ...config, hasConfig: true, running: false });
   assert.equal(nodes.progress.hidden, true);
 });
+
+test('managed loopback setup requires the private token, locks endpoint fields and refuses secret changes',async t=>{
+  const dir=tmpDir(),port=await freePort('127.0.0.1');
+  const path=require('node:path');
+  const env=agentEnv(dir,{NODE_ENV:'production',MRHIE_AGENT_DIR:dir,SETUP_TOKEN:'ignored-env',
+    SETUP_TOKEN_FILE:path.join(dir,'.setup-token'),SETUP_PORT:String(port),SETUP_HOST:'127.0.0.1'});
+  const hosxp={host:'replica.test',user:'reader',database:'hos',port:3306};
+  const local={...config,hub:{url:'https://agent.test'},hosxp};
+  fs.writeFileSync(env.AGENT_CONFIG,JSON.stringify(local));
+  fs.writeFileSync(path.join(dir,'device.json'),JSON.stringify({hospitalCode:local.hospitalCode,hubOrigin:local.hub.url,hosxp}));
+  fs.writeFileSync(path.join(dir,'hosxp-ca.crt'),'fixture');
+  const server=await startAgent({env,port});
+  t.after(async()=>{await server.stop();rmDir(dir);});
+  assert.ok(server.ready);
+  const get=options=>request('127.0.0.1',port,options);
+  assert.equal((await get({})).status,401);
+  assert.equal((await get({headers:{'x-setup-token':'ignored-env'}})).status,401);
+  const token=fs.readFileSync(env.SETUP_TOKEN_FILE,'utf8').trim();
+  const headers={'x-setup-token':token,'content-type':'application/json'};
+  const page=await get({headers});
+  assert.equal(page.status,200);
+  assert.equal(page.body.includes(token),false);
+  assert.doesNotMatch(page.body,/ไฟล์ \.env/);
+  for (const id of ['hub_url','hospitalCode','hosxp_user','hosxp_host','hosxp_password','hub_apiKey']) {
+    assert.match(page.body,new RegExp('id="'+id+'"[^>]*readonly'));
+  }
+  const save=body=>get({method:'POST',path:'/api/save',headers,body:JSON.stringify(body)});
+  assert.equal((await save({...local,hub:{...local.hub,apiKey:'rejected'}})).json.ok,false);
+  assert.equal((await save({...local,hosxp:{...hosxp,database:'other'}})).json.ok,false);
+  assert.equal((await save({...local,sync:{batchSize:25}})).json.ok,true);
+  assert.equal(fs.existsSync(env.AGENT_ENV),false);
+  assert.equal(JSON.parse(fs.readFileSync(env.AGENT_CONFIG,'utf8')).sync.batchSize,25);
+  assert.equal(server.output().includes(token),false);
+});

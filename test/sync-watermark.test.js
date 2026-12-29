@@ -16,6 +16,9 @@ const pack = {
 
 function fixture(t, startingState = {}) {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'mrhie-sync-test-'));
+  const {config}=require('./helpers/keys').fixture(t);
+  // Synthetic runner jobs isolate scheduling. The real outbox and receipt checks remain in use.
+  t.mock.method(require('../src/protocol'),'ingest',value=>value);
   const oldStatePath = process.env.AGENT_STATE;
   const statePath = process.env.AGENT_STATE = path.join(temp, 'state.json');
   fs.writeFileSync(statePath, JSON.stringify(startingState));
@@ -55,15 +58,19 @@ function fixture(t, startingState = {}) {
     },
     async end() {},
   }));
-  t.mock.method(push, 'pushItems', async (_hub, _hospital, job, items, sync) => {
+  t.mock.method(push, 'sendPrepared', async (_hub,_hospital,entry)=>{
+    const {job,items,sync}=entry.body;
     sent.push(items.map(item => item.key));
     phases.push(sync);
-    return controls.respond(items, job);
+    const rec=controls.respond(items,job);
+    return {job:'medrecon',messageIds:items.map(i=>i.messageId),received:items.length,
+      status:rec.ingested===items.length?'success':rec.ingested?'partial':'failed',ingested:rec.ingested,
+      errors:items.slice(rec.ingested).map((_,n)=>({index:n+rec.ingested,error:'item ingest failed'}))};
   });
   const { runSync } = require(syncPath);
   return {
     controls, sent, phases, cutoffs,
-    run: (limit, batchSize) => runSync({ hospitalCode: 'SYNTHETIC', hosxp: {}, hub: {},
+    run: (limit, batchSize) => runSync({ ...config,hosxp:{},
       _maxKeys: limit, sync: { overlapDays: 0, batchSize } }),
     state: () => JSON.parse(fs.readFileSync(statePath, 'utf8')).jobs?.synthetic,
   };

@@ -1,9 +1,8 @@
 // ============================================================================
 //  โหลด config + secret จาก env — ใช้ร่วมกันทั้ง index.js / explain.js / probe-perf.js
 //
-//  แนะนำ: เก็บ "รหัส" (HOSxP password, hub apiKey) ไว้ใน .env หรือ env var
-//          ไม่ใช่ใน config.json (กัน plaintext หลุดตอน backup/แชร์ไฟล์)
-//  ค่าใน env จะทับค่าใน config.json เสมอ
+//  ใน production ใช้ไฟล์จาก MRHIE_AGENT_DIR และตรวจการผูกเครื่องก่อนใช้งาน
+//  .env ใช้สำหรับการพัฒนาในเครื่องเท่านั้น
 // ============================================================================
 const fs = require('fs');
 const path = require('path');
@@ -13,6 +12,7 @@ const ENV_PATH    = process.env.AGENT_ENV    || path.join(__dirname, '..', '.env
 
 // โหลด .env แบบเบา ๆ (ไม่พึ่ง dependency) — KEY=VALUE บรรทัดละตัว, ไม่ทับ env ที่ตั้งไว้แล้ว
 function loadDotEnv() {
+  if (require('./managed').managed()) return;
   if (!fs.existsSync(ENV_PATH)) return;
   for (const raw of fs.readFileSync(ENV_PATH, 'utf8').split('\n')) {
     const line = raw.trim();
@@ -35,8 +35,15 @@ function loadConfig(tag = 'agent', opts = {}) {
   loadDotEnv();
   const cfg = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
 
-  // --- secret จาก env var (ทับค่าใน config.json) ---
+  const service = require('./managed');
   cfg.hub = cfg.hub || {}; cfg.hosxp = cfg.hosxp || {};
+  if (service.managed()) {
+    if (cfg.hub.apiKey || cfg.hosxp.password) throw new Error('remove embedded credentials from config');
+    service.validate(cfg);
+    cfg.hub.apiKey = service.credential('HUB_API_KEY');
+    cfg.hosxp.password = service.credential('HOSXP_PASSWORD');
+    return cfg;
+  }
   if (process.env.HUB_API_KEY)    cfg.hub.apiKey     = process.env.HUB_API_KEY;
   if (process.env.HOSXP_PASSWORD) cfg.hosxp.password = process.env.HOSXP_PASSWORD;
   if (process.env.HOSXP_USER)     cfg.hosxp.user     = process.env.HOSXP_USER;
@@ -46,9 +53,9 @@ function loadConfig(tag = 'agent', opts = {}) {
 
   // เตือนถ้ารหัสยังเป็นค่า placeholder/ว่าง (กันลืมตั้ง)
   if (!cfg.hosxp.password || cfg.hosxp.password === 'CHANGE_ME')
-    console.warn(`[${tag}] ⚠️ ยังไม่ได้ตั้งรหัส HOSxP — ตั้งใน .env (HOSXP_PASSWORD=...) หรือ config.json`);
+    console.warn(`[${tag}] ⚠️ ยังไม่ได้ตั้งรหัส HOSxP — ตั้งใน .env (HOSXP_PASSWORD=...)`);
   if (!cfg.hub.apiKey || cfg.hub.apiKey === 'PASTE_API_KEY_FROM_HUB')
-    console.warn(`[${tag}] ⚠️ ยังไม่ได้ตั้ง hub.apiKey — ตั้งใน .env (HUB_API_KEY=...) หรือ config.json`);
+    console.warn(`[${tag}] ⚠️ ยังไม่ได้ตั้ง hub.apiKey — ตั้งใน .env (HUB_API_KEY=...)`);
 
   return cfg;
 }

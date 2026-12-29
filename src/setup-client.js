@@ -208,11 +208,19 @@ function renderStatus(s) {
     el.innerHTML = '<div class="empty">ยังไม่ได้ตั้งค่า Agent ไปที่แท็บ <strong>ตั้งค่า</strong> เพื่อเริ่มติดตั้ง</div>';
     return;
   }
-  const state = s.running ? '<span class="tag run">กำลังซิงก์…</span>' : '<span class="tag ok">พร้อม</span>';
+  const q = s.queue;
+  const blocked = q && (q.rejected || q.expired);
+  const state = s.running ? '<span class="tag run">กำลังซิงก์…</span>' :
+    blocked ? '<span class="tag bad">ตรวจสอบคิวกัก</span>' :
+    q?.pending ? '<span class="tag run">รอส่ง</span>' : '<span class="tag ok">พร้อม</span>';
+  const backlog = q ? '<p class="note">คิวเข้ารหัส · รอส่ง ' + Number(q.pending) +
+    ' · ถูกปฏิเสธ ' + Number(q.rejected) + ' · หมดอายุ ' + Number(q.expired) +
+    ' · เก่าสุด ' + Math.ceil(Number(q.oldestAgeMs || 0)/60000) + ' นาที</p>' : '';
   const schedule = s.schedule?.enabled ? `ตั้งเวลาอัตโนมัติ (${esch(s.schedule.cron)})` : 'ปิดซิงก์อัตโนมัติ';
   const jobs = Object.entries(s.jobs || {}).map(([name, job]) => renderJob(name, job || {})).join('');
   el.innerHTML = `<div class="section-title"><h2>${esch(s.hospitalName || 'โรงพยาบาล')} (${esch(s.hospitalCode)})</h2>${state}</div>
-    <p class="note">${schedule}${s.cronActive ? '' : ' · <strong>โหมดตั้งค่า</strong> ตารางเวลาจะเริ่มทำงานเมื่อเปิดด้วย npm start'}</p>
+    <p class="note">${schedule}${s.cronActive || !s.schedule?.enabled ? '' : ' · <strong>โหมดตั้งค่า</strong> ตารางเวลาจะเริ่มทำงานเมื่อเปิดบริการ Agent'}</p>
+    ${backlog}
     ${jobs || '<div class="empty">ยังไม่มีประวัติซิงก์ กด Sync ตอนนี้ หรือทดสอบในแท็บตั้งค่า</div>'}`;
 }
 

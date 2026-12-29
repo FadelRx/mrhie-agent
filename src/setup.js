@@ -17,6 +17,7 @@
 //    - รหัส (HOSxP password / hub apiKey) ถูกเขียนลง .env ไม่เก็บ plaintext ใน config.json
 // ============================================================================
 const http = require('http');
+const service = require('./managed');
 const fs = require('fs');
 const path = require('path');
 const mysql = require('mysql2/promise');
@@ -39,8 +40,8 @@ function readCurrent() {
   try { cfg = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8')); } catch {}
   loadDotEnv();   // เอา HOSXP_PASSWORD / HUB_API_KEY เข้าระบบ process.env (ไม่ทับที่ตั้งไว้)
   const hub = cfg.hub || {}, hosxp = cfg.hosxp || {}, sync = cfg.sync || {}, schedule = cfg.schedule || {};
-  const hasHubKey   = !!(process.env.HUB_API_KEY    || hub.apiKey);
-  const hasHosxpPwd = !!(process.env.HOSXP_PASSWORD || hosxp.password);
+  const hasHubKey   = service.managed() || !!(process.env.HUB_API_KEY    || hub.apiKey);
+  const hasHosxpPwd = service.managed() || !!(process.env.HOSXP_PASSWORD || hosxp.password);
   return {
     hospitalCode: cfg.hospitalCode || '', hospitalName: cfg.hospitalName || '',
     hub: { url: hub.url || '' },
@@ -50,7 +51,7 @@ function readCurrent() {
       batchSize: sync.batchSize ?? 200, concurrency: sync.concurrency ?? 4,
     },
     schedule: { enabled: !!schedule.enabled, cron: schedule.cron || defaultCron(cfg.hospitalCode) },
-    hasHubKey, hasHosxpPwd,
+    managed:service.managed(), hasHubKey, hasHosxpPwd,
     _raw: cfg,   // เก็บไว้ merge ตอนเซฟ (กัน overrides/config/labCodes หาย)
   };
 }
@@ -78,13 +79,13 @@ function save(input) {
 
   cur.hospitalCode = String(input.hospitalCode || '').trim();
   cur.hospitalName = String(input.hospitalName || '').trim();
-  cur.hub = { ...(cur.hub || {}), url: String(input.hub.url || '').trim(), apiKey: '' };
+  cur.hub = { ...(cur.hub || {}), url: require('./transport').origin(String(input.hub.url || '').trim()), apiKey: '' };
   cur.hosxp = {
     ...(cur.hosxp || {}),
     host: String(input.hosxp.host || '').trim(),
     port: Number(input.hosxp.port) || 3306,
     user: String(input.hosxp.user || '').trim(),
-    password: '',   // รหัสอยู่ใน .env เท่านั้น
+    password: '',   // รหัสอยู่ในที่เก็บความลับของบริการ
     database: String(input.hosxp.database || 'hos').trim(),
   };
   cur.sync = {
@@ -98,7 +99,14 @@ function save(input) {
   cur.schedule = { ...(cur.schedule || {}), enabled: !!input.schedule.enabled, cron: String(input.schedule.cron || '').trim() || defaultCron(cur.hospitalCode) };
   cur.overrides = cur.overrides || {}; cur.config = cur.config || {}; cur.labCodes = cur.labCodes || {};
 
-  fs.writeFileSync(CONFIG_PATH, JSON.stringify(cur, null, 2) + '\n');
+  if (service.managed()) {
+    service.validate(cur);
+    if ([input.hub.apiKey, input.hosxp.password].some(value => value && value !== MASK)) {
+      throw new Error('Provision credentials through the secret manager');
+    }
+  }
+  fs.writeFileSync(CONFIG_PATH, JSON.stringify(cur, null, 2) + '\n', {mode:0o600});
+  if (service.managed()) return;
 
   // secret -> .env (เฉพาะที่ส่งค่าจริงมา; MASK = คงเดิม)
   const env = {};
@@ -109,6 +117,7 @@ function save(input) {
 
 // ---------- ทดสอบเชื่อมต่อ ----------
 async function resolveSecret(sent, envKey, fallback) {
+  if (service.managed()) return service.credential(envKey);
   if (sent && sent !== MASK) return sent;
   loadDotEnv();
   return process.env[envKey] || fallback || '';
@@ -119,13 +128,14 @@ async function testHosxp(h) {
   let conn;
   try {
     conn = await mysql.createConnection({
+      ...service.hosxpOptions(h),
       host: h.host, port: Number(h.port) || 3306, user: h.user, password,
       database: h.database, charset: 'utf8', connectTimeout: 8000,
     });
     const [rows] = await conn.query('SELECT VERSION() AS v');
     return { ok: true, message: `เชื่อมต่อสำเร็จ — MariaDB/MySQL ${rows[0]?.v || '?'}` };
   } catch (e) {
-    return { ok: false, message: `เชื่อมต่อไม่ได้: ${e.message}` };
+    return { ok: false, message: `เชื่อมต่อไม่ได้: ตรวจสอบการตั้งค่าและสิทธิ์` };
   } finally { if (conn) try { await conn.end(); } catch {} }
 }
 
@@ -136,25 +146,11 @@ async function testHub(h) {
   if (!code) return { ok: false, message: 'ยังไม่ได้ใส่รหัส รพ. (hospitalCode)' };
   if (!apiKey) return { ok: false, message: 'ยังไม่ได้ใส่ API key' };
   try {
-    const ctrl = new AbortController();
-    const t = setTimeout(() => ctrl.abort(), 8000);
-    const res = await fetch(h.url.replace(/\/+$/, '') + '/api/agent/pack', {
-      headers: { 'Authorization': `Bearer ${code}:${apiKey}` }, signal: ctrl.signal,
-    });
-    clearTimeout(t);
-    // แยก "hub จริง" ออกจาก "ต่อผิดเซิร์ฟเวอร์": hub ตอบ JSON เสมอ — ได้ HTML/parse ไม่ได้ = URL ชี้ผิดตัว
-    // (เช่นเผลอใส่พอร์ตของเว็บเจ้าหน้าที่ — Express ตอบ 404 HTML "Cannot GET" ซึ่งเดิมถูกมองเป็น "ยังไม่มี pack")
-    const text = await res.text(); let body = null; try { body = JSON.parse(text); } catch {}
-    if (!body || typeof body !== 'object')
-      return { ok: false, message: `URL นี้ไม่ใช่ Hub (ตอบ ${res.status} เป็น ${/^\s*</.test(text) ? 'HTML' : 'ข้อมูลที่ไม่ใช่ JSON'}) — ตรวจสอบ URL/พอร์ตให้ชี้ hub ไม่ใช่เว็บเจ้าหน้าที่` };
-    if (res.status === 401 || res.status === 403) return { ok: false, message: 'API key หรือรหัส รพ. ไม่ถูกต้อง (Hub ปฏิเสธ)' };
-    if (res.status === 404) return { ok: true, message: 'เชื่อมต่อ Hub ได้ (API key ใช้ได้) — แต่ยังไม่มี query pack ที่ active' };
-    if (!res.ok) return { ok: false, message: `Hub ตอบ ${res.status}: ${body.error || text.slice(0, 120)}` };
-    if (!Array.isArray(body.packs))
-      return { ok: false, message: 'URL นี้ตอบไม่เหมือน Hub (ไม่มีรายการ pack) — ตรวจสอบ URL/พอร์ตให้ชี้ hub' };
-    return { ok: true, message: `เชื่อมต่อ Hub สำเร็จ — API key ใช้ได้ (เห็น ${body.packs.length} งาน/job)` };
+    const cfg={hub:{url:h.url,apiKey},hospitalCode:code};
+    const {packs}=await require('./pack').fetchPacks(cfg,null,{online:true});
+    return {ok:true,message:'ยืนยันใบรับรองและลายเซ็น Hub แล้ว พบชุดงาน '+packs.length+' ชุด'};
   } catch (e) {
-    return { ok: false, message: `เชื่อมต่อ Hub ไม่ได้: ${e.name === 'AbortError' ? 'หมดเวลา (timeout)' : e.message}` };
+    return { ok: false, message: `เชื่อมต่อ Hub ไม่ได้: ${e.name === 'AbortError' ? 'หมดเวลา (timeout)' : 'ตรวจสอบการตั้งค่าและสิทธิ์'}` };
   }
 }
 
@@ -258,7 +254,7 @@ async function testSync(input) {
     return { ok, message: ok ? undefined : 'ทดสอบไม่ครบทุกขั้นตอน ตรวจผลของแต่ละงานด้านล่าง',
       source, sample, jobs: results, totalElapsedMs: Date.now() - t0 };
   } catch (e) {
-    return { ok: false, message: e.message };
+    return { ok: false, message: "ดำเนินการไม่ได้ กรุณาตรวจสอบการตั้งค่าและสิทธิ์" };
   } finally {
     if (conn) try { await conn.end(); } catch {}
     testRunning = false;
@@ -298,7 +294,7 @@ function startSetup(opts = {}) {
   const port = Number((args.includes('--port') && args[args.indexOf('--port') + 1]) || process.env.SETUP_PORT || 7070);
   let publicOrigin = '';
   if (process.env.SETUP_PUBLIC_ORIGIN) {
-    try { publicOrigin = new URL(String(process.env.SETUP_PUBLIC_ORIGIN)).origin; }
+    try { publicOrigin = require('./transport').origin(process.env.SETUP_PUBLIC_ORIGIN); }
     catch {
       console.error('[setup] ❌ SETUP_PUBLIC_ORIGIN ต้องเป็น URL แบบเต็ม เช่น https://agent.example.org');
       return;
@@ -312,43 +308,40 @@ function startSetup(opts = {}) {
   // จึงบังคับ: host ที่ไม่ใช่ loopback ต้องตั้ง SETUP_TOKEN ก่อน ไม่งั้นไม่เปิดพอร์ตให้
   const isLoopback = (host === '127.0.0.1' || host === 'localhost' || host === '::1');
   // รหัส: SETUP_TOKEN (env/.env) หรือ SETUP_TOKEN_FILE (Docker: สุ่มครั้งแรกแล้วเก็บใน volume) — ดู setup-token.js
+  const needsToken = !isLoopback || service.managed();
   let tok = { token: '' };
-  if (!isLoopback) {
-    try { tok = resolveSetupToken(process.env); }
+  if (needsToken) {
+    try {
+      tok = resolveSetupToken(service.managed() ? { SETUP_TOKEN_FILE:process.env.SETUP_TOKEN_FILE } : process.env);
+      if (service.managed() && (tok.token.length<32 || (process.platform!=='win32' && (fs.statSync(tok.file).mode & 0o077)))) {
+        throw new Error('setup requires a private token file');
+      }
+    }
     catch (e) {
-      console.error(`\n[setup] ❌ ไม่เปิดหน้าเว็บ — อ่านรหัสจาก SETUP_TOKEN_FILE ไม่ได้: ${e.message}\n`);
+      console.error(`\n[setup] ❌ ไม่เปิดหน้าเว็บ — อ่านรหัสจาก SETUP_TOKEN_FILE ไม่ได้: ตรวจสอบการตั้งค่าและสิทธิ์\n`);
       return;
     }
   }
   const token = tok.token;
-  if (!isLoopback && !token) {
+  if (needsToken && !token) {
     console.error(`\n[setup] ❌ ไม่เปิดหน้าเว็บที่ host '${host}' เพราะยังไม่ได้ตั้งรหัสป้องกัน`);
     console.error("[setup]    หน้านี้แก้การตั้งค่า agent ได้ เปิดออกเครือข่ายโดยไม่มีรหัส = ใครก็เข้ามาแก้ได้");
     console.error("[setup]    วิธีแก้: ตั้ง SETUP_TOKEN='<สตริงยาว ๆ>' ใน .env หรือ SETUP_TOKEN_FILE=<ไฟล์> (สุ่มให้เอง) แล้วเปิดใหม่");
     console.error("[setup]    หรือใช้ค่าเริ่มต้น (127.0.0.1) แล้ว remote เข้าเครื่องนั้นแทน\n");
     return;
   }
-  // แสดงรหัสที่สุ่มใหม่ "ครั้งเดียว" ตอนสร้าง (เช่น docker compose logs) — รอบถัดไปบอกแค่ที่อยู่ไฟล์
-  if (tok.generated) {
-    console.log(`\n[setup] 🔑 สร้างรหัสเข้าหน้าตั้งค่าครั้งแรก เก็บไว้ที่ ${tok.file} (แสดงใน log ครั้งนี้ครั้งเดียว)`);
-    console.log(`[setup]    เปิด: http://127.0.0.1:${port}/?token=${token}`);
-  } else if (tok.source === 'file') {
-    console.log(`[setup] 🔑 ใช้รหัสเข้าหน้าตั้งค่าจาก ${tok.file} (Docker ดูรหัส: docker compose exec agent cat ${tok.file})`);
-  }
+  // Never place credentials in a URL, access log or status buffer.
+  if (tok.source === 'file') console.log('[setup] อ่านรหัสจากไฟล์ที่จำกัดสิทธิ์ ' + tok.file);
 
-  // ตรวจรหัสจาก header 'x-setup-token' หรือ query ?token= (เบราว์เซอร์เข้าครั้งแรกใช้ query ได้)
   // เทียบแบบ timing-safe กันเดารหัสทีละตัวอักษร
   function tokenOk(req) {
-    if (isLoopback || !token) return true;                 // loopback = เชื่อว่าเป็นคนที่เครื่องนั้นอยู่แล้ว
+    if (!needsToken) return true;                 // loopback = เชื่อว่าเป็นคนที่เครื่องนั้นอยู่แล้ว
     let sent = String(req.headers['x-setup-token'] || '');
-    if (!sent) {                                            // เข้าครั้งแรกจากเบราว์เซอร์: ?token=...
-      try { sent = new URL(req.url, 'http://x').searchParams.get('token') || ''; } catch { sent = ''; }
-    }
     if (!sent) {                                            // เรียกครั้งถัดไป: cookie ที่ตั้งให้ตอนเปิดหน้าแรก
       const raw = String(req.headers.cookie || '');
       for (const part of raw.split(';')) {
         const i = part.indexOf('=');
-        if (i > 0 && part.slice(0, i).trim() === 'setup_token') { sent = decodeURIComponent(part.slice(i + 1).trim()); break; }
+        if (i > 0 && part.slice(0, i).trim() === 'setup_token') { try { sent = decodeURIComponent(part.slice(i + 1).trim()); } catch { return false; } break; }
       }
     }
     const a = Buffer.from(sent), b = Buffer.from(token);
@@ -356,10 +349,16 @@ function startSetup(opts = {}) {
   }
 
   const server = http.createServer(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Frame-Options', 'DENY');
     if (!tokenOk(req)) {
-      console.warn(`[setup] ปฏิเสธคำขอจาก ${req.socket.remoteAddress} (รหัสไม่ถูกต้อง) — ${req.method} ${String(req.url).split('?')[0]}`);
-      res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' });
-      return res.end('unauthorized — ต้องแนบ ?token=<SETUP_TOKEN>');
+      if (req.method === 'GET' && req.url === '/') {
+        res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8',
+          'Content-Security-Policy': "default-src 'none'; connect-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; frame-ancestors 'none'" });
+        return res.end(setupLogin());
+      }
+      return json(res, 401, { ok: false, message: 'unauthorized' });
     }
     try {
       const urlPath = String(req.url || '/').split('?')[0];
@@ -391,8 +390,8 @@ function startSetup(opts = {}) {
         const head = { 'Content-Type': 'text/html; charset=utf-8' };
         // ผ่านการตรวจรหัสมาแล้ว -> ฝากไว้ใน cookie ให้ fetch ของหน้านี้เรียก /api/* ต่อได้
         // (โหมด loopback ไม่มี token ก็ไม่ต้องตั้ง)
-        if (!isLoopback && token) {
-          head['Set-Cookie'] = `setup_token=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200`;
+        if (needsToken && token) {
+          head['Set-Cookie'] = `setup_token=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=43200` + (publicOrigin?.startsWith('https:') ? '; Secure' : '');
         }
         res.writeHead(200, head); return res.end(page());
       }
@@ -406,7 +405,7 @@ function startSetup(opts = {}) {
       if (req.method === 'GET' && req.url === '/api/status') {
         const c = readCurrent();
         return json(res, 200, {
-          ok: true, running: isRunning(), progress: getProgress(), cronActive,
+          ok: true, queue:require('./outbox').inspect(), running: isRunning(), progress: getProgress(), cronActive,
           supervised: !!process.env.AGENT_SUPERVISED,   // true = รันใต้ run.js -> ปุ่มรีสตาร์ทจะ respawn ให้เอง
           hasConfig: !!(fs.existsSync(CONFIG_PATH) && c.hospitalCode),
           hospitalCode: c.hospitalCode, hospitalName: c.hospitalName,
@@ -420,7 +419,7 @@ function startSetup(opts = {}) {
         const cfg = loadConfig('setup', { optional: true });
         if (!cfg || !cfg.hospitalCode) return json(res, 200, { ok: false, message: 'ยังไม่มี config — บันทึกการตั้งค่า (แท็บ ⚙️) ก่อน' });
         // fire-and-forget: ตามผลจาก /api/status + /api/logs
-        runSync(cfg, !!body.full).catch(e => console.error('[agent] sync error:', e.message));
+        runSync(cfg, !!body.full).catch(e => console.error('[agent] sync error:', 'operation failed'));
         return json(res, 200, { ok: true, message: 'เริ่ม sync แล้ว — ตามความคืบหน้าได้จาก Log ด้านล่าง' });
       }
       // รีสตาร์ท agent: ตอบก่อนแล้วออกด้วย exit 0 — ถ้ารันใต้ run.js (supervisor) จะ spawn ใหม่ให้ (อ่าน config/.env ใหม่หมด)
@@ -437,24 +436,49 @@ function startSetup(opts = {}) {
         const body = await readBody(req);
         if (!String(body.hospitalCode || '').trim()) return json(res, 200, { ok: false, message: 'ต้องระบุรหัส รพ.' });
         try { save(body); return json(res, 200, { ok: true }); }
-        catch (e) { return json(res, 200, { ok: false, message: e.message }); }
+        catch (e) { return json(res, 200, { ok: false, message: "ดำเนินการไม่ได้ กรุณาตรวจสอบการตั้งค่าและสิทธิ์" }); }
       }
       res.writeHead(404); res.end('not found');
-    } catch (e) { json(res, 500, { ok: false, message: e.message }); }
+    } catch (e) { json(res, 500, { ok: false, message: "ดำเนินการไม่ได้ กรุณาตรวจสอบการตั้งค่าและสิทธิ์" }); }
   });
 
   // พอร์ตชน (เช่นเปิด setup ค้างไว้อีกจอ) — เตือนแต่ไม่ดับโปรเซส (cron ใน npm start ต้องรันต่อ)
   server.on('error', (e) => {
     if (e.code === 'EADDRINUSE') console.warn(`[setup] เปิดหน้าเว็บไม่ได้ — พอร์ต ${port} ถูกใช้อยู่ (อาจมี agent อีกตัวเปิดค้าง) · agent ยังทำงานตามปกติ`);
-    else console.error('[setup]', e.message);
+    else console.error('[setup]', 'operation failed');
   });
 
   server.listen(port, host, () => {
-    console.log(`\n[setup] หน้าสถานะ/ตั้งค่า agent เปิดที่:  http://${host === '0.0.0.0' ? '<ip-เครื่องนี้>' : host}:${port}`);
+    console.log(`\n[setup] หน้าสถานะ/ตั้งค่า Agent ในเครื่อง http://${host === '0.0.0.0' ? '127.0.0.1' : host}:${port}`);
     if (host !== '127.0.0.1' && host !== 'localhost')
-      console.log('[setup] ⚠️ เปิดให้เครื่องอื่นเข้าถึงได้ — รหัสวิ่งผ่าน HTTP ธรรมดา ใช้ในวงปิด/LAN ที่เชื่อถือได้เท่านั้น');
+      console.log('[setup] ⚠️ ให้เข้าผ่าน localhost เท่านั้น ห้ามเผยแพร่พอร์ตนี้สู่เครือข่าย');
     if (!cronActive) console.log('[setup] โหมดตั้งค่า (ไม่รัน cron) — กด Ctrl+C เพื่อปิดเมื่อเสร็จ\n');
   });
 }
 
 module.exports = { startSetup };
+
+// The token field deliberately has no name. No browser form submission can include it.
+function setupLogin() {
+  return `<!doctype html><html lang="th"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>เข้าสู่หน้าตั้งค่า Agent</title>
+<style>body{background:#eff6f7;color:#173446;font:16px/1.6 system-ui;padding:12vh 5vw}
+main{max-width:28rem;margin:auto;padding:2rem;background:white;border-radius:16px}
+h1{font-size:1.45rem;margin:0}input,button{box-sizing:border-box;width:100%;border:1px solid #94aaa9;
+padding:.7rem;border-radius:8px;font:inherit;margin:.35rem 0}button{background:#00695c;color:white;cursor:pointer}output{color:#a53232}</style>
+<main><h1>ตั้งค่า MedReconcile Agent</h1><p>ใช้รหัสจากไฟล์ตั้งค่าบนเครื่องนี้</p>
+<form><label>รหัสเข้าหน้าตั้งค่า<input type="password" autocomplete="off" required autofocus></label>
+<button type="submit">เข้าสู่ระบบ</button><output role="alert"></output></form></main>
+<script>
+document.querySelector('form').onsubmit=async e=>{
+  e.preventDefault();
+  const box=document.querySelector('input'), notice=document.querySelector('output');
+  const token=box.value.trim(); box.value=''; notice.textContent='';
+  try {
+    const r=await fetch('/',{headers:{'X-Setup-Token':token},redirect:'error',cache:'no-store'});
+    if(r.ok) location.replace('/');
+    else notice.textContent='รหัสไม่ถูกต้อง';
+  } catch {notice.textContent='เชื่อมต่อไม่ได้ กรุณาลองใหม่';}
+};
+</script></html>`;
+}

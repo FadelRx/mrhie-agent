@@ -3,7 +3,7 @@
 //
 //  *** agent เป็น generic runner — ไม่รู้จักโดเมนใด ๆ ***
 //  pack หนึ่งตัว = หนึ่งงาน (job) บอกว่า: ดึงคีย์ด้วย driver แล้วต่อด้วย datasets อะไร
-//  เพิ่มงานใหม่ = เพิ่ม/แก้ pack ที่ Hub เท่านั้น ไม่ต้องแก้ agent
+//  ต้องทบทวน manifest ทั้งสองฝั่งเมื่อเปลี่ยนเนื้อหา pack
 //
 //  - fetchPacks : ดึงรายการ pack ที่ active จาก Hub, สำเร็จ -> cache (last-known-good)
 //                 Hub ล่ม -> ใช้ cache เดิม, ไม่มี cache -> โยน error
@@ -68,38 +68,48 @@ function resolveBinds(bindMap, src) {
   return out;
 }
 
-async function fetchPacks(cfg, cachePath) {
-  const url = cfg.hub.url.replace(/\/+$/, '') + '/api/agent/pack';
-  try {
-    const res = await fetch(url, {
-      headers: { 'Authorization': `Bearer ${cfg.hospitalCode}:${cfg.hub.apiKey}` },
-    });
-    const text = await res.text();
-    if (!res.ok) {
-      let msg = text; try { msg = JSON.parse(text).error || text; } catch {}
-      throw new Error(`hub ${res.status}: ${msg}`);
+const { identity,get }=require('./identity');
+const message=require('./envelope');
+const {validatePacks}=require('./protocol');
+const {device}=require('./transport');
+function verifyBody(cfg,body) {
+  const d=device(cfg.hub,cfg.hospitalCode,'pack');
+  message.check(message.exact(body,['packs']));
+  return validatePacks(body.packs,d.hosVersion,d.scopes);
+}
+async function readPackFile(cfg,file) {
+  const ctx=identity(cfg.hub,cfg.hospitalCode,'pack');
+  const env=JSON.parse(fs.readFileSync(file,'utf8'));
+  message.check(message.uuid(env.replyTo));
+  const data=await message.open(ctx,env,'pack',{replyTo:env.replyTo});
+  return verifyBody(cfg,data);
+}
+async function fetchPacks(cfg,cachePath,{online=false}={}) {
+  let response;
+  try { response=await get(cfg.hub,cfg.hospitalCode,'pack'); }
+  catch(e) {
+    // Only a temporary transport outage can use the still valid signed cache.
+    if (e.status && e.status<500 && e.status!==429) {
+      if ([401,403,404].includes(e.status) && cachePath) {
+        try { fs.unlinkSync(cachePath); } catch {}
+      }
+      throw e;
     }
-    const body = JSON.parse(text);
-    const packs = normalizePacks(body);
-    try { fs.writeFileSync(cachePath, JSON.stringify(packs, null, 2)); }
-    catch (e) { console.warn('[pack] เขียน cache ไม่ได้:', e.message); }
-    return { packs, source: 'hub' };
-  } catch (e) {
-    if (fs.existsSync(cachePath)) {
-      const packs = normalizePacks(JSON.parse(fs.readFileSync(cachePath, 'utf8')));
-      return { packs, source: `cache (ดึงจาก Hub ไม่ได้: ${e.message})` };
-    }
-    throw new Error(`ดึง query pack จาก Hub ไม่ได้ และไม่มี cache เดิม: ${e.message}`);
+    if (online || !cachePath || !fs.existsSync(cachePath)) throw e;
+    return {packs:await readPackFile(cfg,cachePath),source:'cache (signed, offline)'};
   }
+  const packs=verifyBody(cfg,response.body);
+  if (cachePath) {
+    const file=cachePath+'.'+require('node:crypto').randomUUID()+'.tmp';
+    try {
+      fs.writeFileSync(file,JSON.stringify(response.envelope),{flag:'wx',mode:0o600});
+      fs.renameSync(file,cachePath);
+    } catch {
+      try { fs.unlinkSync(file); } catch {}
+      console.warn('[pack] cache write failed');
+    }
+  }
+  return {packs,source:'hub'};
 }
 
-// Hub อาจตอบเป็น array ของ pack, {packs:[...]}, หรือ pack เดี่ยว (รองรับทุกแบบ)
-function normalizePacks(body) {
-  if (Array.isArray(body)) return body;
-  if (body && Array.isArray(body.packs)) return body.packs;
-  if (body && body.queries) return [body];     // pack รุ่นเก่า (เดี่ยว)
-  if (body && body.datasets) return [body];     // pack v2 เดี่ยว
-  throw new Error('รูปแบบ pack จาก Hub ไม่ถูกต้อง');
-}
-
-module.exports = { fetchPacks, renderSql, toSql, resolveBinds };
+module.exports = { fetchPacks, readPackFile, renderSql, toSql, resolveBinds };

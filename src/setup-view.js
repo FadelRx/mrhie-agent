@@ -9,6 +9,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => (
   { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function setupPage(c, everSync) {
+  const locked = c.managed ? ' readonly aria-readonly="true"' : '';
   const step1Done = !!(c.hospitalCode && c.hasHubKey);
   const step2Done = !!(c.hasHosxpPwd && c.hosxp.host);
   const step4Done = !!(c.schedule.enabled && c.hospitalCode);
@@ -24,7 +25,7 @@ function setupPage(c, everSync) {
      </span>`;
   const secret = (label, id, stored, placeholder) =>
     `<label class="field">${label} <span id="${id}_hint" class="note" data-stored="${stored}">${stored ? '(ตั้งไว้แล้ว)' : '*'}</span>
-      <input id="${id}" type="password" autocomplete="new-password" placeholder="${stored ? 'เว้นว่างเพื่อใช้รหัสเดิม' : placeholder}">
+      <input id="${id}" type="password"${locked} autocomplete="new-password" placeholder="${c.managed ? 'จัดการโดยผู้ดูแลเครื่อง' : stored ? 'เว้นว่างเพื่อใช้รหัสเดิม' : placeholder}">
     </label>`;
   const option = (value, label) => `<option value="${value}"${c.sync.mode === value ? ' selected' : ''}>${label}</option>`;
   const output = id => `<div id="st_${id}" class="status" role="status" aria-atomic="true"></div>`;
@@ -89,12 +90,12 @@ ${ui.head}<style>${ui.css}\n${css}</style></head>
         <div class="section-title">${ui.icon('hospital')}<h2>1. โรงพยาบาลและ Hub</h2>${badge(1, step1Done, 'พร้อมแล้ว', 'ยังไม่ครบ')}</div>
         <div class="fields">
           <div class="row">
-            <label class="field">รหัสโรงพยาบาล *<input id="hospitalCode" value="${esc(c.hospitalCode)}" placeholder="เช่น 10681"></label>
+            <label class="field">รหัสโรงพยาบาล *<input id="hospitalCode"${locked} value="${esc(c.hospitalCode)}" placeholder="เช่น 10681"></label>
             <label class="field">ชื่อโรงพยาบาล<input id="hospitalName" value="${esc(c.hospitalName)}" placeholder="ชื่อโรงพยาบาล"></label>
           </div>
-          <label class="field">URL ของ Hub *<input id="hub_url" value="${esc(c.hub.url)}" placeholder="https://hub.example.org"></label>
+          <label class="field">URL ของ Hub *<input id="hub_url"${locked} value="${esc(c.hub.url)}" placeholder="https://agent.example.test"></label>
           ${secret('API key', 'hub_apiKey', c.hasHubKey, 'วาง API key จากผู้ดูแล Hub')}
-          <p class="note">ขอ API key จากผู้ดูแล Hub ในเมนูโรงพยาบาล แล้วกดทดสอบการเชื่อมต่อเพื่อเปิดใช้งาน</p>
+          <p class="note">ตรวจการลงทะเบียนเครื่อง ใบรับรอง และกุญแจกับผู้ดูแล Hub แล้วกดทดสอบการเชื่อมต่อ</p>
         </div>
         <button class="soft-action" onclick="testConn('hub')">${ui.icon('plug', 17)}ทดสอบเชื่อมต่อ Hub</button>
         ${output('hub')}
@@ -104,12 +105,12 @@ ${ui.head}<style>${ui.css}\n${css}</style></head>
         <div class="section-title">${ui.icon('database')}<h2>2. ฐานข้อมูล HOSxP</h2>${badge(2, step2Done, 'พร้อมแล้ว', 'ยังไม่ครบ')}</div>
         <div class="fields">
           <div class="row host">
-            <label class="field">Host / IP *<input id="hosxp_host" value="${esc(c.hosxp.host)}" placeholder="10.0.0.9"></label>
-            <label class="field">Port<input id="hosxp_port" type="number" value="${esc(c.hosxp.port)}"></label>
+            <label class="field">ชื่อเครื่องฐานข้อมูล *<input id="hosxp_host"${locked} value="${esc(c.hosxp.host)}" placeholder="replica.example.test"></label>
+            <label class="field">Port<input id="hosxp_port"${locked} type="number" value="${esc(c.hosxp.port)}"></label>
           </div>
           <div class="row">
-            <label class="field">User *<input id="hosxp_user" value="${esc(c.hosxp.user)}" placeholder="readonly"></label>
-            <label class="field">Database<input id="hosxp_database" value="${esc(c.hosxp.database)}" placeholder="hos"></label>
+            <label class="field">User *<input id="hosxp_user"${locked} value="${esc(c.hosxp.user)}" placeholder="readonly"></label>
+            <label class="field">Database<input id="hosxp_database"${locked} value="${esc(c.hosxp.database)}" placeholder="hos"></label>
           </div>
           ${secret('รหัสผ่าน', 'hosxp_password', c.hasHosxpPwd, 'รหัสผ่าน HOSxP')}
           <p class="note">แนะนำให้ใช้ฐานข้อมูลสำรอง (replica) และบัญชีที่มีสิทธิ์อ่านอย่างเดียว</p>
@@ -167,7 +168,7 @@ ${ui.head}<style>${ui.css}\n${css}</style></head>
     </section>
     <div class="save">
       ${output('save')}
-      <span class="note feedback">${ui.icon('shield', 17)}ระบบเก็บรหัสผ่านและ API key แยกไว้ในไฟล์ .env</span>
+      <span class="note feedback">${ui.icon('shield', 17)}${c.managed ? 'ข้อมูลประจำเครื่องและรหัสผ่านแก้ไขได้ผ่านผู้ดูแลระบบเท่านั้น' : 'โหมดพัฒนาเก็บรหัสผ่านและ API key แยกไว้ในไฟล์ .env'}</span>
       <button class="cta" id="btn_save" onclick="saveAll()">${ui.icon('save', 17)}บันทึกการตั้งค่า</button>
     </div>
   </section>

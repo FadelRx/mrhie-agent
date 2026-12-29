@@ -3,29 +3,36 @@ services:
     container_name: mrhie-agent
     build: .
     # สร้าง config เริ่มต้นเฉพาะครั้งแรกที่ volume ยังว่าง เพื่อให้หน้า setup เปิดได้
-    command: >
-      sh -c 'test -f /data/config.json || cp /app/config.example.json /data/config.json;
-      exec node src/index.js'
+    command: ["sh", "-ec", "test -f /data/config.json || cp /run/agent/config.json /data/config.json; exec node src/index.js"]
     environment:
       # ใน container ต้อง bind ทุก interface; เครื่อง host เปิดให้เฉพาะ localhost ด้านล่าง
       SETUP_HOST: 0.0.0.0
       SETUP_PORT: 7070
-      # รหัสเข้าหน้า setup: ครั้งแรกสุ่มให้เองแล้วเก็บใน volume (สิทธิ์ 0600) + แสดงใน log ครั้งเดียว
+      # รหัสเข้าหน้า setup: ครั้งแรกสุ่มให้เองแล้วเก็บใน volume (สิทธิ์ 0600) โดยไม่พิมพ์รหัสใน log
       #   ดูภายหลัง: docker compose exec agent cat /data/.setup-token
       #   (ห้ามใส่ SETUP_TOKEN ตรงนี้ — ไฟล์นี้อยู่ใน git)
       SETUP_TOKEN_FILE: /data/.setup-token
       TZ: Asia/Bangkok
+      NODE_ENV: production
       # เก็บค่า setup, secret, cache pack และสถานะ sync ไว้ใน named volume
       AGENT_CONFIG: /data/config.json
       AGENT_ENV: /data/.env
       AGENT_PACK: /data/.query-pack.json
+      AGENT_QUEUE: /data/.outbox/queue.sqlite
       AGENT_STATE: /data/.sync-state.json
+      MRHIE_AGENT_DIR: /run/agent
     ports:
       # หน้าตั้งค่า/สถานะสำหรับเครื่องที่ติดตั้ง agent เท่านั้น (ไม่เปิดออก LAN)
       - "127.0.0.1:7070:7070"
     volumes:
+      - ${MRHIE_AGENT_DIR:?set device key directory}:/run/agent:ro
       - agent_data:/data
     restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
 
 volumes:
   agent_data:

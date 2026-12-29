@@ -1,23 +1,20 @@
 {
-  "hospitalCode": "10681",
-  "hospitalName": "โรงพยาบาลปัตตานี",
-
+  "hospitalCode": "LAB3",
+  "hospitalName": "โรงพยาบาลจำลอง",
   "hub": {
-    "url": "https://medrecon-hie.pmkhospital.go.th",
+    "url": "https://agent.example.test",
     "apiKey": "",
-    "_comment_apiKey": "แนะนำ: ปล่อยว่างแล้วตั้งใน .env (HUB_API_KEY=...) — ค่าใน .env ทับค่าตรงนี้ จะได้ไม่เก็บรหัส plaintext ในไฟล์นี้"
+    "_comment_apiKey": "ปล่อยว่าง จัดเก็บแยกที่ MRHIE_AGENT_DIR/HUB_API_KEY"
   },
-
   "hosxp": {
-    "host": "10.0.0.9",
+    "host": "replica.example.test",
     "port": 3306,
     "user": "readonly",
     "password": "",
     "database": "hos",
-    "comment": "ควรชี้ไปที่เครื่อง slave/replica ของ รพ. ไม่ใช่เครื่อง production หลัก",
-    "_comment_password": "แนะนำ: ปล่อยว่างแล้วตั้งใน .env (HOSXP_PASSWORD=...) — ดู .env.example"
+    "comment": "ใช้ DNS ของ replica ที่รองรับ TLS 1.3 กับบัญชีอ่านอย่างเดียว",
+    "_comment_password": "ปล่อยว่าง จัดเก็บแยกที่ MRHIE_AGENT_DIR/HOSXP_PASSWORD"
   },
-
   "sync": {
     "mode": "incremental",
     "sinceDays": 180,
@@ -26,15 +23,13 @@
     "concurrency": 4,
     "comment": "ค่า default ใช้กับทุกงาน (job) — แต่ละ pack ระบุ sync ของตัวเองทับได้ที่ Hub. mode=incremental: รอบถัดไป sync เฉพาะคนที่มี movement ใหม่ตั้งแต่รอบก่อน. รอบแรก/--full ดึงย้อนหลัง sinceDays วัน. overlapDays = เผื่อย้อนกลับกันข้อมูลแก้/จำหน่ายล่าช้า"
   },
-
   "schedule": {
     "enabled": true,
     "cron": "0 3 * * *",
     "comment": "รันทุกวัน 03:00 (เวลาเครื่อง). agent ดึงทุกงาน (job) ที่ active จาก Hub มารันให้เอง. ใช้ --once รันครั้งเดียว, --full sync เต็ม, --job <name> รันเฉพาะงาน"
   },
-
   "overrides": {},
   "config": {},
   "labCodes": {},
-  "_comment_overrides": "agent เป็น generic runner — SQL/นิยามงานทั้งหมดดึงจาก Hub. 3 ช่องนี้ไว้ override เฉพาะ รพ. ที่ HOSxP ต่าง — ปกติเว้นว่าง. (1) overrides = ชื่อ table/column/limit (idents) เช่น {\"col_diag\":\"diagcode\",\"opdVisits\":\"7\"}; (2) config = ค่าใน config ของ pack เช่น {\"labCodes\":{\"egfr\":\"700\"}}; (3) labCodes = ทางลัดของ config.labCodes (เก่า). ชื่อ token ที่ override ได้ดูจาก idents/config ใน pack ที่ Hub (hub/packs/<job>.json)"
+  "_comment_overrides": "ใน production ต้องตรงกับค่าที่ผู้ดูแลกำหนดใน device.json ทุกช่อง ค่าเริ่มต้นเป็นวัตถุว่าง"
 }

@@ -1,5 +1,5 @@
 // เป้าหมาย: Docker ครั้งแรกใช้งานได้โดยไม่มี secret ใน repo — หน้า setup ผูกนอก loopback
-// + SETUP_TOKEN_FILE -> สุ่มรหัสครั้งแรก, แสดงใน log ครั้งเดียว, รอบถัดไปใช้รหัสเดิมโดยไม่พิมพ์ซ้ำ
+// + SETUP_TOKEN_FILE -> สุ่มรหัสครั้งแรก, ไม่แสดงใน log, รอบถัดไปใช้รหัสเดิมโดยไม่พิมพ์ซ้ำ
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -8,7 +8,7 @@ const { ALT_HOST, tmpDir, rmDir, freePort, canBind, agentEnv, startAgent, reques
 
 const count = (hay, needle) => hay.split(needle).length - 1;
 
-test('first run generates a bootstrap token, logs it once, and enforces it', async (t) => {
+test('first run generates a bootstrap token, never logs it, and enforces it', async (t) => {
   if (!(await canBind(ALT_HOST))) return t.skip(`cannot bind ${ALT_HOST} on this OS`);
   const dir = tmpDir(); t.after(() => rmDir(dir));
   const file = path.join(dir, '.setup-token');
@@ -20,11 +20,19 @@ test('first run generates a bootstrap token, logs it once, and enforces it', asy
   assert.ok(first.ready, `setup should open with a generated token\n${first.output()}`);
   assert.ok(fs.existsSync(file), 'token persisted in the data volume');
   const token = fs.readFileSync(file, 'utf8').trim();
-  assert.equal(count(first.output(), token), 1, 'token surfaced exactly once in the logs');
-  assert.match(first.output(), new RegExp(`\\?token=${token}`), 'log shows a ready-to-open URL');
-
+  assert.equal(count(first.output(), token), 0);
+  assert.doesNotMatch(first.output(), /[?&]token=/);
   assert.equal((await request(ALT_HOST, port, { path: '/api/status' })).status, 401);
-  const page = await request(ALT_HOST, port, { path: `/?token=${token}` });
+  const login = await request(ALT_HOST, port);
+  assert.equal(login.status, 401);
+  assert.match(login.body, /type="password"/);
+  assert.equal((await request(ALT_HOST, port, { path: '/?token=' + token })).status, 401);
+  assert.equal((await request(ALT_HOST, port, { headers: { cookie: 'setup_token=%' } })).status, 401);
+  const page = await request(ALT_HOST, port, { headers: { 'x-setup-token': token } });
+  assert.equal(page.headers['cache-control'], 'no-store');
+  const logs = await request(ALT_HOST, port, { path: '/api/logs', headers: { 'x-setup-token': token } });
+  assert.equal(logs.status, 200);
+  assert.equal(logs.body.includes(token), false);
   assert.equal(page.status, 200);
   const cookie = String(page.headers['set-cookie'] || '');
   assert.match(cookie, /setup_token=/);
@@ -68,5 +76,7 @@ test('an empty token file fails closed without crashing the process', async (t) 
   assert.equal(agent.ready, false, agent.output());
   const { code } = await agent.exited;
   assert.equal(code, 0, `refusal must be handled, not an uncaught crash\n${agent.output()}`);
-  assert.ok(agent.output().includes(file));
+  assert.match(agent.output(), /SETUP_TOKEN_FILE/);
+  assert.equal(agent.output().includes(file), false, 'configuration errors omit local paths');
+  assert.equal(fs.readFileSync(file, 'utf8'), '', 'no silent reset of the credential');
 });

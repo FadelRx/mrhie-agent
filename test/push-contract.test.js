@@ -1,48 +1,44 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
-const path = require('node:path');
-const { tmpDir, rmDir } = require('./helpers/agent');
+const message=require('../src/envelope');
+const {fixture,item}=require('./helpers/keys');
 
-test('the encrypted batch carries the sync phase and preserves calendar dates', async t => {
-  const dir = tmpDir();
-  const original = process.env.AGENT_KEYPIN;
-  process.env.AGENT_KEYPIN = path.join(dir, 'synthetic-keypin.json');
-  t.after(() => {
-    if (original == null) delete process.env.AGENT_KEYPIN;
-    else process.env.AGENT_KEYPIN = original;
-    delete require.cache[require.resolve('../src/push')];
-    rmDir(dir);
+test('HPKE protects the batch, sync phase and receipt including calendar dates',async t=>{
+  const {config,hub}=fixture(t);
+  const {pushItems}=require('../src/push');
+  const sample=item();
+  sample.datasets.opd=[{visit_date:'2026-12-12'}];
+  const received=[];
+  let bad;
+  t.mock.method(require('../src/transport'),'request',async (_hub,code,scope,env)=>{
+    assert.equal(scope,'ingest');
+    assert.equal(code,config.hospitalCode);
+    assert.ok(!JSON.stringify(env).includes('2026-12-12'));
+    received.push(await message.open(hub,env,'ingest'));
+    const ack={job:'medrecon',status:'success',received:1,ingested:1,errors:[],messageIds:received.at(-1).items.map(i=>i.messageId)};
+    if (bad==='plain') return Response.json(ack);
+    const replyTo=bad==='different'?require('node:crypto').randomUUID():env.messageId;
+    return Response.json(await message.seal(hub,'ack',ack,{replyTo}));
   });
-  const { pushItems } = require('../src/push');
-  const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
-  const fingerprint = crypto.createHash('sha256')
-    .update(publicKey.export({ type: 'spki', format: 'der' })).digest('hex');
-  const received = [];
-  t.mock.method(globalThis, 'fetch', async (url, init) => {
-    if (url.endsWith('/pubkey')) {
-      return Response.json({ publicKey: publicKey.export({ type: 'spki', format: 'pem' }), fingerprint });
-    }
-    assert.equal(url, 'https://hub.invalid/api/ingest');
-    const { enc } = JSON.parse(init.body);
-    const key = crypto.privateDecrypt({ key: privateKey, oaepHash: 'sha256' }, Buffer.from(enc.k, 'base64'));
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(enc.iv, 'base64'));
-    decipher.setAuthTag(Buffer.from(enc.tag, 'base64'));
-    received.push(JSON.parse(Buffer.concat([decipher.update(enc.d, 'base64'), decipher.final()]).toString()));
-    return Response.json({ status: 'success', received: 1, ingested: 1 });
-  });
-  const items = [{ key: 'A', datasets: { opd: [{ visit_date: '2026-12-12' }] } }];
-  for (const sync of ['running', 'partial', 'success', 'sample']) {
-    await pushItems({ url: 'https://hub.invalid', apiKey: 'test' }, 'TEST', 'synthetic', items, sync);
-    assert.deepEqual(received.at(-1), { job: 'synthetic', items, sync });
+  const send=sync=>pushItems(config.hub,config.hospitalCode,'medrecon',[sample],sync);
+  for (const sync of ['running','partial','success','sample']) {
+    assert.equal((await send(sync)).status,'success');
+    const id=received.at(-1).items[0].messageId;
+    assert.ok(message.uuid(id));
+    assert.deepEqual(received.at(-1),{job:'medrecon',items:[{...sample,messageId:id}],sync});
   }
+  bad='plain';
+  await assert.rejects(send('sample'),/invalid authenticated/);
+  bad='different';
+  await assert.rejects(require('../src/push').deliver(config.hub,config.hospitalCode,null),/invalid authenticated/);
+  assert.deepEqual(received.at(-1),received.at(-2),'retry does not recreate item IDs');
 });
 
-test('only internally consistent complete receipts pass; legacy receipts remain supported', () => {
+test('only internally consistent complete receipts pass including all mandatory fields', () => {
   const { batchResult } = require('../src/push');
-  assert.equal(batchResult({ ingested: 2, errors: [] }, 2).ok, true);
+  assert.equal(batchResult({ received:2, ingested:2, status:"success", errors:[] }, 2).ok, true);
   for (const receipt of [
-    null, {}, { status: 'failed', ingested: 2 }, { status: 'partial', ingested: 2 },
+    null, {}, {ingested:2,errors:[]}, { status: 'failed', ingested: 2 }, { status: 'partial', ingested: 2 },
     { ingested: 1 }, { ingested: '2' }, { received: 1, ingested: 2 }, { ingested: 2, errors: [{}] },
   ]) {
     assert.equal(batchResult(receipt, 2).ok, false);

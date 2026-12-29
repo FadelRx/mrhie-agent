@@ -1,0 +1,113 @@
+{
+  "version": 2,
+  "transport": {
+    "tls": "TLSv1.3",
+    "maxHttpBytes": 5242880,
+    "maxItems": 200,
+    "requestsPerMinute": 60,
+    "maxWsBytes": 1048576,
+    "messagesPerMinute": 120,
+    "connectionMs": 3600000,
+    "heartbeatMs": 30000,
+    "silenceMs": 75000,
+    "recheckMs": 5000,
+    "requestTimeoutMs": 20000,
+    "concurrentPerHospital": 2,
+    "concurrentGlobal": 16,
+    "maxPending": 8
+  },
+  "lifetime": {
+    "commandMs": 60000,
+    "clockSkewMs": 30000,
+    "packMs": 86400000,
+    "offlineMs": 604800000,
+    "receiptMs": 1209600000,
+    "maxQueueBytes": 268435456,
+    "maxQueueEntries": 2048,
+    "certWarningDays": 14
+  },
+  "objectives": {
+    "pilotRtoSeconds": 900,
+    "pilotRpoSeconds": 300,
+    "revocationSeconds": 10
+  },
+  "suite": {
+    "kem": "DHKEM(X25519, HKDF-SHA256)",
+    "kdf": "HKDF-SHA256",
+    "aead": "AES-256-GCM",
+    "signature": "Ed25519"
+  },
+  "tasks": {
+    "ingest": {
+      "method": "POST",
+      "path": "/api/ingest",
+      "scope": "ingest",
+      "job": "medrecon"
+    },
+    "pack": {
+      "method": "GET",
+      "path": "/api/agent/pack",
+      "scope": "pack"
+    },
+    "pubkey": {
+      "method": "GET",
+      "path": "/api/agent/pubkey",
+      "scope": "pubkey"
+    },
+    "socket": {
+      "method": "GET",
+      "path": "/agent/ws",
+      "scope": "socket"
+    },
+    "fetch": {
+      "via": "socket",
+      "scope": "fetch",
+      "job": "ondemand_visit_detail"
+    },
+    "auth": {
+      "via": "socket",
+      "scope": "auth"
+    },
+    "result": {
+      "via": "socket",
+      "scope": "pending"
+    },
+    "error": {
+      "via": "socket",
+      "scope": "pending"
+    },
+    "hello": {
+      "via": "socket",
+      "scope": "socket"
+    },
+    "notice": {
+      "via": "socket",
+      "scope": "notify"
+    },
+    "notification": {
+      "via": "socket",
+      "scope": "notify"
+    }
+  },
+  "datasets": {
+    "medrecon": [
+      "hn",
+      "summary",
+      "chronic",
+      "appt",
+      "opd",
+      "ipd"
+    ],
+    "ondemand_visit_detail": [
+      "hn",
+      "visit_status",
+      "labs",
+      "opd",
+      "ipd"
+    ]
+  },
+  "hosVersions": [
+    3,
+    4
+  ]
+}

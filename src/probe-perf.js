@@ -43,14 +43,14 @@ function units(pack) {
 
 (async () => {
   const cfg = loadConfig('probe-perf');
-  const raw = JSON.parse(fs.readFileSync(arg('--pack', PACK_PATH), 'utf8'));
-  const packs = Array.isArray(raw) ? raw : raw.packs || [raw];
+  const packs=await require('./pack').readPackFile(cfg,arg('--pack',PACK_PATH));
   const pack = packs.find(p => !p.on_demand && p.job === 'medrecon');
   const ctx = buildContext(pack, cfg);
   const limit = parseInt(arg('--limit', '25'), 10);
   const since = arg('--since') || bangkokCutoff(new Date(), cfg.sync?.sinceDays || 1).toISOString().slice(0, 10);
 
   const conn = await mysql.createConnection({
+    ...require('./managed').hosxpOptions(cfg.hosxp),
     host: cfg.hosxp.host, port: cfg.hosxp.port || 3306,
     user: cfg.hosxp.user, password: cfg.hosxp.password,
     database: cfg.hosxp.database, charset: 'utf8', namedPlaceholders: true,

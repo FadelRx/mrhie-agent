@@ -13,12 +13,10 @@ const { fetchPacks } = require('./pack');
 const { buildContext, runPerKey } = require('./runner');
 
 const OD_JOB = 'ondemand_visit_detail';
-const PACK_TTL_MS = 5 * 60 * 1000;    // แคช pack ที่ประกอบแล้ว 5 นาที (กันยิง /api/agent/pack ทุก request)
 const IDLE_MS = 120 * 1000;           // ปิด connection HOSxP หลังไม่ใช้เกิน 2 นาที (กันค้าง connection idle)
 
 let conn = null;          // connection HOSxP ที่ reuse (ไม่เปิดใหม่ทุก request)
 let connecting = null;    // กัน race: หลาย fetch พร้อมกันตอนยังไม่มี conn
-let packCache = null;     // { ctx, perKey, at }
 let idleTimer = null;
 
 // ---------- HOSxP connection (lazy + reuse + reconnect ถ้าตาย) ----------
@@ -49,14 +47,12 @@ function touchIdle() {
 
 // ---------- pack (ประกอบ ctx/perKey ครั้งเดียว แคชไว้) ----------
 async function getPack(cfg) {
-  if (packCache && (Date.now() - packCache.at) < PACK_TTL_MS) return packCache;
-  const { packs } = await fetchPacks(cfg, PACK_PATH);
+  const { packs } = await fetchPacks(cfg, PACK_PATH, {online:true});
   const pack = packs.find((p) => (p.job || '') === OD_JOB);
   if (!pack) throw new Error(`ไม่พบ pack '${OD_JOB}' ที่ hub (publish ด้วย npm run set-pack)`);
   const ctx = buildContext(pack, cfg);
   const perKey = ctx.pack.datasets.filter((d) => (d.scope || 'perKey') === 'perKey');
-  packCache = { ctx, perKey, at: Date.now() };
-  return packCache;
+  return { ctx, perKey };
 }
 
 // ---------- entry: hub ยิง {t:'fetch', cid, visits, job} มา ----------

@@ -29,3 +29,6 @@ mysql.createConnection = async () => ({
   },
   async end() {},
 });
+
+// The probe runs a synthetic SQL dialect, restricted to this disposable process.
+require('../../src/pack-manifest.json')['medrecon/3']=process.env.TEST_PACK_DIGEST;

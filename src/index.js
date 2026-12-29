@@ -2,8 +2,8 @@
 //  Med Reconciliation HIE — Sync Agent (generic runner)
 //  ติดตั้งที่แต่ละ รพ. : อ่าน HOSxP slave -> รัน "jobs" จาก Hub -> push raw rows ขึ้น Hub
 //
-//  *** agent ไม่รู้จักโดเมน ***  งานทั้งหมด (med recon, ANC, ฯลฯ) นิยามด้วย pack ที่ Hub
-//  เพิ่มงานใหม่ = เพิ่ม pack + job module ที่ Hub เท่านั้น — ไฟล์ฝั่ง agent ไม่ต้องแก้
+//  ทำงานเฉพาะ pack และสิทธิ์ที่ลงทะเบียนไว้ทั้งสองฝั่ง
+//  หยุดตารางเวลาใน production จะยังคงหน้าสถานะ WSS และการส่งคิวเดิม
 //
 //  รัน:  node src/index.js          (ตั้ง cron ตาม config + เปิดหน้าสถานะที่ :7070)
 //        node src/index.js --once   (รันรอบเดียวแล้วจบ — ไว้ทดสอบ)
@@ -66,7 +66,10 @@ function acquireLock() {
   const ji = process.argv.indexOf('--job');
   const onlyJob = ji >= 0 ? process.argv[ji + 1] : null;
   const li = process.argv.indexOf('--limit');
-  const singleRun = once || !cfg.schedule?.enabled;
+  const drainOnly=process.argv.includes('--drain');
+  // A disabled schedule is not permission to do a full push on every container restart.
+  const scheduled = cfg.schedule?.enabled === true;
+  const singleRun = drainOnly || once || (!require('./managed').managed() && !scheduled);
   if (li >= 0) {
     const limit = Number(process.argv[li + 1]);
     if (!singleRun || !Number.isSafeInteger(limit) || limit < 1) {
@@ -77,7 +80,7 @@ function acquireLock() {
   }
 
   if (singleRun) {
-    const ok = await runSync(cfg, forceFull, onlyJob).catch(e => { console.error('[agent] fatal:', e.message); return false; });
+    const ok = await runSync(cfg, forceFull, onlyJob, drainOnly).catch(e => { console.error('[agent] fatal:', 'operation failed'); return false; });
     process.exit(ok ? 0 : 1);
   }
 
@@ -90,14 +93,26 @@ function acquireLock() {
     process.exit(STOP_CODE);
   }
 
-  const expr = (cfg.schedule && cfg.schedule.cron) || defaultCron(cfg.hospitalCode);
-  console.log(`[agent] scheduled: ${expr}  (--once = รันทันที, --full = sync เต็ม, --job <name> = เฉพาะงาน)`);
-  cron.schedule(expr, () => runSync(cfg, false, onlyJob).catch(e => console.error('[agent] sync error:', e.message)));
+  const recover=()=>runSync(cfg,false,null,true).catch(()=>console.warn('[queue] pending work retained'));
+  await recover();
+  setInterval(recover,60000).unref();
+
+  if (scheduled) {
+    const expr = cfg.schedule.cron || defaultCron(cfg.hospitalCode);
+    cron.schedule(expr, () => runSync(cfg, false, onlyJob).catch(() => console.error('[agent] scheduled sync failed')));
+    console.log('[agent] scheduled');
+  } else {
+    console.log('[agent] schedule disabled, pending delivery and status remain active');
+  }
 
   // ท่อ on-demand: ต่อ WS ค้างไปหา hub รอรับคำสั่งดึงข้อมูลสด (ทะลุ NAT — agent ต่อออกเสมอ)
   if (cfg.hub && cfg.hub.url && cfg.hub.apiKey) startWsClient(cfg);
   else console.warn('[agent] ข้าม WS: ยังไม่ได้ตั้ง hub.url / hub.apiKey');
 
   // เปิดหน้าสถานะ/ตั้งค่าค้างไว้ด้วย (ผูก 127.0.0.1 เป็น default) — เจ้าหน้าที่ดูผล sync/สั่งรันได้โดยไม่ต้องใช้ terminal
-  require('./setup').startSetup({ cronActive: true });
-})();
+  require('./setup').startSetup({ cronActive: scheduled });
+})().catch(() => {
+  // A parser error may contain fragments of a credential or configuration file.
+  console.error('[agent] startup failed, verify protected configuration and scheduled tasks');
+  process.exit(1);
+});

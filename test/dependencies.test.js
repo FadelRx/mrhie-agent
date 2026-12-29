@@ -7,7 +7,7 @@ const { ROOT } = require('./helpers/agent');
 test('node-cron v4 accepts the agent default schedule and returns a stoppable task', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   assert.match(pkg.dependencies['node-cron'], /(?:\^|~)?4\./);
-  assert.match(pkg.engines.node, />=20/);
+  assert.match(pkg.engines.node, />=24/);
 
   const cron = require('node-cron');
   assert.equal(cron.validate('7 2 * * *'), true);

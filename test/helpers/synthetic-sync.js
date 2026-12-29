@@ -15,9 +15,17 @@ mysql.createConnection = async () => ({
   async query(sql) { return sql === 'KEYS' ? [[{ key: 'A' }, { key: 'B' }]] : [[]]; },
   async end() {},
 });
-push.pushItems = async (_hub, _code, _job, items, sync) => {
+// Exercise the real queue. Only the source, test-only pack schema and remote transport are simulated.
+const transport=require('../../src/transport');
+transport.device=()=>({agentId:'synthetic'});
+transport.read=name=>{ if(name!=='queue.key') throw new Error('unexpected secret'); return Buffer.alloc(32,27); };
+require('../../src/protocol').ingest=value=>value;
+push.sendPrepared = async (_hub, _code, entry) => {
+  const {items,sync}=entry.body;
   if (sync !== process.env.EXPECT_SYNC) throw Object.assign(new Error('unexpected sync marker'), { status: 400 });
   const status = process.env.TEST_RECEIPT;
   const ingested = status === 'success' ? items.length : status === 'partial' ? 1 : 0;
-  return { status, received: items.length, ingested, errors: [] };
+  return { job:'medrecon',status,received:items.length,ingested,
+    messageIds:items.map(i=>i.messageId),
+    errors:items.slice(ingested).map((_,n)=>({index:n+ingested,error:'item ingest failed'})) };
 };

@@ -1,0 +1,38 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {fixture}=require('./helpers/keys');
+const e=require('../src/envelope');
+const {clientSocket}=require('../src/socket-codec');
+const health=require('../src/health');
+test('notification requires a signed subscription, a notify grant and a live session',async t=>{
+  const {config,hub,device,write}=fixture(t);
+  const socket=clientSocket(config);
+  const challenge=await e.seal(hub,'challenge',{});
+  let hello;
+  await socket.read(JSON.stringify(challenge),m=>{hello=m;});
+  const sessionId=hello.sessionId;
+  const notice=await e.seal(hub,'notice',{t:'notice',kind:'subscribe-health'},{sessionId});
+  await assert.rejects(socket.notify(health.snapshot(1)));
+  await assert.rejects(socket.read(JSON.stringify(notice)));
+  write('device.json',{...device,scopes:[...device.scopes,'notify']});
+  await assert.rejects(socket.read(JSON.stringify({...notice,signature:'invalid'})),{code:'SIGNATURE_REJECTED'});
+  assert.equal((await socket.read(JSON.stringify(notice))).kind,'subscribe-health');
+  await assert.rejects(socket.read(JSON.stringify(notice)));
+  const report=health.snapshot(1);
+  await assert.rejects(socket.notify({...report,cid:'0000000000000'}));
+  const frame=await socket.notify(report);
+  assert.equal(JSON.stringify(frame).includes('queueBytes'),false);
+  assert.deepEqual(await e.open(hub,frame,'notification',{sessionId,replyTo:notice.messageId}),report);
+  write('device.json',device);
+  await assert.rejects(socket.notify(report));
+});
+test('snapshot includes only bounded counters and never returns an exception, SQL or patient data',t=>{
+  t.mock.method(require('../src/outbox'),'inspect',()=>{ throw new Error('private synthetic marker'); });
+  health.retry(); health.acknowledged(213.9);
+  const report=health.snapshot(3);
+  assert.equal(report.sync,'unreadable');
+  assert.ok(!JSON.stringify(report).includes('private synthetic marker'));
+  assert.equal(report.ackMs,213);
+  assert.ok(report.retries>0);
+});

@@ -44,7 +44,7 @@ async function canBind(host) {
 function agentEnv(dir, extra = {}) {
   const env = {};
   for (const [k, v] of Object.entries(process.env)) {
-    if (/^(SETUP_|AGENT_|HUB_|HOSXP_)/i.test(k)) continue;
+    if (/^(SETUP_|AGENT_|HUB_|HOSXP_|MRHIE_)/i.test(k)) continue;
     env[k] = v;
   }
   return {
@@ -53,7 +53,7 @@ function agentEnv(dir, extra = {}) {
     AGENT_ENV: path.join(dir, '.env'),
     AGENT_PACK: path.join(dir, '.query-pack.json'),
     AGENT_STATE: path.join(dir, '.sync-state.json'),
-    AGENT_KEYPIN: path.join(dir, '.hub-key.json'),
+    AGENT_QUEUE: path.join(dir, 'queue.sqlite'),
     AGENT_LOCK: path.join(dir, '.agent.lock'),
     ...extra,
   };

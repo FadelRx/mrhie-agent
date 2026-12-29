@@ -3,56 +3,34 @@
 ตัว sync ของระบบตามยาเดิมข้ามโรงพยาบาล (Med Reconciliation HIE): ดึงนิยามงาน (query pack) จาก Hub → อ่านข้อมูลจาก HOSxP slave/replica (read-only) → push ขึ้น Hub ผ่าน HTTPS
 
 agent ทำงาน **2 ขา** พร้อมกันเมื่อรัน `npm start`:
-1. **Batch (ตาม cron)** — ดึง *ดัชนี* visit + จำนวนยา (med_count) push เก็บที่ Hub (Hub ไม่เก็บตัวยา/lab จริง — federated)
-2. **On-demand (WebSocket)** — เปิด WS ค้างออกไปหา Hub (ทะลุ NAT — ไม่ต้องมี public IP/เปิดพอร์ต) รอรับคำสั่ง "ดึงสด" ตอนแพทย์เปิดดูคนไข้ → query HOSxP เฉพาะ visit ที่ขอ → เข้ารหัส E2E ส่งกลับ → **ไม่เก็บที่ Hub** (ใช้ `hub.url`/`hub.apiKey` ตัวเดียวกับ batch — ไม่ต้องตั้งค่าเพิ่ม)
+1. **ตามรอบ** อ่านดัชนีและสรุปจาก HOSxP ที่ได้รับอนุญาต เก็บในคิวเข้ารหัส ส่ง HTTPS POST และตรวจ ACK รายรายการก่อนลบจากคิว
+2. **ตามคำขอ** เปิด WSS ออกจากโรงพยาบาล ยืนยันตัวตนและสิทธิ์รายเครื่อง รับคำสั่งที่ลงนาม ดึงเฉพาะ visit ที่ขอ ตอบในซองเข้ารหัส และรายงานสถานะตามสิทธิ์
 
 > ระบบนี้แยกเป็น 3 repo:
 > - [`mrhie-hub`](https://github.com/FadelRx/mrhie-hub) — เซิร์ฟเวอร์กลาง (API + ฐานข้อมูล) ติดตั้งที่ สสจ./รพ.แม่ข่าย ที่เดียว
 > - **`mrhie-agent`** (repo นี้) — ตัว sync ติดตั้งที่ทุก รพ.
 > - [`mrhie-web`](https://github.com/FadelRx/mrhie-web) — เว็บแอปสำหรับเจ้าหน้าที่/ผู้ดูแล
 
-## ติดตั้ง
+## การติดตั้งรุ่น 2
 
-ต้องมี Node.js 20+ และเข้าถึง HOSxP **slave/replica** ของ รพ. ได้ (read-only)
+ใช้ Node.js 24 และ Docker ร่วมกับ Hub รุ่นเดียวกัน ก่อนเปลี่ยนระบบให้อ่าน **mrhie-hub/docs/ssj/02-operations.md** และ **04-recovery.md** รุ่นนี้บังคับ TLS 1.3, mTLS รายเครื่อง และซอง HPKE พร้อม Ed25519 ต้องจัดเตรียมกุญแจสาธารณะแยกช่องทางและตรวจทะเบียนทั้งสองฝั่งให้ตรงกัน
 
-```bash
-npm install
+1. ให้ผู้ดูแลจัดเตรียมไดเรกทอรีส่วนตัวในหน่วยความจำสำหรับบริการ UID 1000 ตาม MRHIE_AGENT_DIR ตามตัวอย่างใน .env.example ไฟล์ client.crt, client.key, ca.crt, hosxp-ca.crt, hpke.key, signing.key, public.json, hub-public.json, queue.key, HUB_API_KEY และ HOSXP_PASSWORD ต้องมาจากระบบจัดการความลับที่อนุมัติ
+2. จัดเตรียม device.json และ config.json ที่ไม่มีรหัสผ่าน ตัวอย่างใน config.example.json ใช้ชื่อสมมติ ต้องกำหนดช่องทาง Agent และ DNS ของฐานอ่านอย่างเดียวที่ตรงทะเบียน ระบบคัดลอก config ครั้งแรกไปยัง /data เท่านั้น ตรวจไฟล์เดิมก่อนอัปเกรดและย้ายค่าลับออกโดยผู้ดูแล
+3. ใช้ `docker compose config --quiet` ในสภาพแวดล้อมที่เตรียมแล้ว ตรวจว่า volume สำหรับ /data อยู่บนดิสก์เข้ารหัส ตั้งตารางเวลาและทบทวนสิทธิ์ก่อนเริ่มบริการ ภายใน image ใช้ node โดยตรง
+4. ดูสถานะที่ http://127.0.0.1:7070 จากเครื่องติดตั้งเท่านั้น กรอกรหัสที่ผู้ดูแลอ่านในเครื่องจาก /data/.setup-token ที่จำกัดสิทธิ์ ห้ามใส่รหัสใน URL หรือส่ง HTTP ข้ามเครือข่าย ใน production ชื่อปลายทาง บัญชีฐาน และรหัสลับจัดการแยกจากหน้าเว็บ
 
-npm run setup    # ★ เปิดหน้าตั้งค่าผ่านเว็บ http://127.0.0.1:7070 — wizard 4 ขั้น + ทดสอบเชื่อมต่อ/ทดสอบส่งข้อมูล
-npm run once     # ทดสอบ sync รอบเดียว (batch อย่างเดียว ไม่เปิด WS)
-npm start        # ★ รันจริง: cron + WS on-demand + หน้าสถานะ/ตั้งค่าที่ :7070 — ผ่าน supervisor (run.js) ที่ respawn ให้อัตโนมัติ
-```
+**คำสั่งในระบบทดสอบแยก** รันจากสำเนาโค้ดสะอาดพร้อมข้อมูลจำลองและชุดกุญแจทดสอบ ห้ามชี้เข้าค่าติดตั้งจริง
 
-ตรวจสอบแบบไม่เชื่อมต่อ HOSxP หรือ Hub จริง:
+~~~sh
+npm ci
+npm run check
+node src/cli/outbox.js
+node src/cli/outbox.js --held
+node src/index.js --drain
+~~~
 
-```bash
-npm test
-npm run check    # tests + ตรวจ syntax ของไฟล์ runtime
-npm audit --audit-level=moderate
-docker compose config --quiet
-```
-
-> **`npm start` รันผ่าน `run.js` (supervisor)** — ถ้า agent ปิด/crash หรือกด **🔄 รีสตาร์ท** ในหน้า UI มันจะเปิดใหม่ให้เอง (โหลด `config.json`/`.env` ใหม่ทุกครั้ง — ไม่มีปัญหาค่าเก่าค้าง). ถ้าอยากรันตรงไม่ผ่าน supervisor ใช้ `npm run start:direct` (ปุ่มรีสตาร์ทจะแค่ปิด ไม่เปิดเอง)
-
-**`npm run setup`** เปิดหน้าเว็บ (local) 2 แท็บ: **⚙️ ตั้งค่า** เป็น wizard 4 ขั้น — ① โรงพยาบาล & Hub (วาง API key ที่ได้จากผู้ดูแล Hub + ทดสอบเชื่อมต่อ = activate) → ② HOSxP (ทดสอบ connect จริง) → ③ **ทดสอบส่งข้อมูล (dry-run)** ดึงข้อมูลจริงจำนวนตัวอย่างมาโชว์ว่า *จะส่ง dataset อะไร กี่แถว ขนาดรวมประมาณเท่าไหร่ กี่ batch* โดยไม่ส่งขึ้น Hub (ติ๊ก "ส่งจริง 1 batch" เพื่อพิสูจน์ครบวงจรได้) → ④ ตารางเวลา + 💾 บันทึก (เขียน `config.json` + `.env` ให้เอง) และ **📊 สถานะ** — ผล sync ล่าสุดราย job, ปุ่ม **▶ Sync ตอนนี้**, ปุ่ม **🔄 รีสตาร์ท agent** (โหลด config ใหม่ทันทีเมื่อรันผ่าน `npm start` — ไม่ต้องแตะ terminal), log ล่าสุด. หน้าเดียวกันนี้เปิดค้างอยู่ตลอดเมื่อรัน `npm start`. ค่าเริ่มต้นผูกกับ `127.0.0.1`; ถ้าต้องเข้าจากเครื่องอื่นใน LAN ใช้ `npm run setup -- --host 0.0.0.0 --port 8090` (เฉพาะวงปิดที่เชื่อถือได้)
-
-เมื่อ bind นอก loopback ต้องมี `SETUP_TOKEN` หรือ `SETUP_TOKEN_FILE` มิฉะนั้นหน้า setup จะไม่เปิด. Docker Compose ใช้ `/data/.setup-token`: ครั้งแรก agent สุ่ม token 256 บิต เก็บใน named volume และแสดง URL ที่มี token ใน log เพียงครั้งเดียว; ดู token ภายหลังด้วย `docker compose exec agent cat /data/.setup-token`. หน้าแรกจะแลก token เป็น cookie `HttpOnly; SameSite=Strict`. API ที่เปลี่ยนสถานะรับเฉพาะ `application/json` และปฏิเสธ browser request ข้าม origin. Compose publish พอร์ตเฉพาะ `127.0.0.1:7070` โดยค่าเริ่มต้น; หากจำเป็นต้องวางหลัง HTTPS reverse proxy ให้ตั้ง `SETUP_PUBLIC_ORIGIN=https://<โดเมน>` อย่างชัดเจน (ระบบไม่เชื่อ `X-Forwarded-*` จากผู้เรียกโดยอัตโนมัติ).
-
-**การขอ API key มีทางเดียว:** ผู้ดูแล Hub ออก key (เว็บจัดการระบบ → โรงพยาบาล → "ออก API key", แสดงครั้งเดียว) ส่งให้ รพ. → รพ. วาง key ในหน้า setup ขั้น ① แล้วกด "📡 ทดสอบเชื่อมต่อ Hub" เพื่อ activate → บันทึก (key ถูกเขียนลง `.env` ให้เอง). Hub เป็น root of trust: หมุน key/ปิด รพ. ได้ทุกเมื่อ + บันทึก access_log
-
-<details><summary>หรือแก้ไฟล์เอง (ไม่ใช้ UI)</summary>
-
-```bash
-cp config.example.json config.json
-cp .env.example .env
-#   แก้ config.json (ค่าที่ไม่ลับ): hospitalCode, hub.url, hosxp.host/port/user/database
-#   แก้ .env (รหัสลับ — gitignore): HUB_API_KEY, HOSXP_PASSWORD
-```
-</details>
-
-> **รหัสลับเก็บใน `.env` ไม่ใช่ `config.json`**: ค่าใน `.env` (`HUB_API_KEY`, `HOSXP_PASSWORD`, และจะใส่ `HOSXP_HOST/PORT/USER/DB` ด้วยก็ได้) จะทับค่าใน `config.json` ตอนรัน — ไม่มีรหัส plaintext ติดไปกับไฟล์ config ตอน backup/แชร์
-
-การเพิ่ม รพ. ใหม่ = ติดตั้ง agent ที่ รพ. นั้น + ออก API key ที่ Hub — **ไม่ต้องแก้โค้ด**
+สองคำสั่งแรกสำหรับพัฒนากับ Node ในเครื่อง คำสั่งดูคิวใช้พาธและสิทธิ์เดียวกับบริการ ส่วน --drain ส่งรายการค้างจริง ต้องหยุดตัวส่งเดิมก่อนสั่งงานแบบครั้งเดียว
 
 ## โหมด sync (incremental vs full)
 
@@ -75,30 +53,12 @@ Agent เลื่อน watermark และเวลา sync สำเร็จ
 
 แต่ละ batch มีค่า `sync` อยู่ในซองเดียวกับข้อมูล โดย `running` หมายถึงยังมี batch ถัดไป `partial` หมายถึงมีรายการที่ข้ามหรือส่งไม่ครบ และ `success` หมายถึง batch สุดท้ายที่ยังไม่มีข้อผิดพลาดก่อนส่ง Hub ตรวจผลรับ batch นั้นอีกครั้ง กรณีไม่มีรายการส่งจะไม่มีการแจ้งสถานะรอบใหม่ไปยัง Hub ให้ดูผลที่หน้าสถานะ Agent
 
-## รันจริงที่ รพ. (auto-start / auto-restart)
+## การทำงานต่อเนื่อง
 
-agent ต้องรันค้าง 24/7 และเปิดเองหลังเครื่องรีบูต — เอา `run.js` (supervisor) ไปทำเป็น service:
-
-```powershell
-# Windows — ด้วย nssm (https://nssm.cc): ชี้ไปที่ node run.js
-nssm install mrhie-agent "C:\Program Files\nodejs\node.exe" "C:\path\to\mrhie-agent\run.js"
-nssm set mrhie-agent AppDirectory "C:\path\to\mrhie-agent"
-nssm start mrhie-agent
-```
-```bash
-# หรือ pm2 (ข้ามแพลตฟอร์ม)
-pm2 start run.js --name mrhie-agent && pm2 save && pm2 startup
-```
-
-เมื่อรันแบบนี้ ปุ่ม **🔄 รีสตาร์ท** ในหน้า UI (:7070) จะสั่งให้โปรเซสออกแล้ว supervisor/pm2 เปิดใหม่ให้เอง (อ่าน config/.env ใหม่หมด) — เจ้าหน้าที่แก้ค่าแล้วใช้ได้เลยโดยไม่ต้องเข้า terminal
-
-## หมายเหตุทางเทคนิค
-
-- **Agent เป็น generic runner (รองรับหลายงาน)**: agent **ไม่รู้จักโดเมนใด ๆ** — มันดึง "งาน (job)" ทั้งหมดที่ active จาก Hub (`GET /api/agent/pack`) มารัน driver → datasets แล้วส่ง raw rows กลับ. **เพิ่มงานใหม่ = เพิ่มที่ฝั่ง Hub เท่านั้น** — ไม่ต้องแก้/อัปเดต agent ที่ รพ.
-- **Query pack**: pack หนึ่ง = หนึ่งงาน บอก `driver` (ดึงรายการคีย์ เช่น CID) + `datasets` (ชุด SQL + การ bind พารามิเตอร์). agent cache ไว้ (`.query-pack.json`) เผื่อ Hub ล่ม
-- **HOSxP ต่างเวอร์ชัน**: ถ้า รพ. ใดชื่อ table/column ต่าง ตั้ง `overrides` (idents) และ/หรือ `config` ใน `config.json` ของ รพ. นั้นเอง — ดู [`docs/hosxp-overrides.md`](docs/hosxp-overrides.md)
-- **ยืนยันบัญชี HOSxP** ผ่านคำสั่ง `auth` บน WebSocket โดย Agent อ่านตาราง `opduser` เพื่อตรวจรหัสและสถานะบัญชี เมื่อสำเร็จจะส่งผลยืนยัน ชื่อที่แสดง และ `loginname` จากฐานข้อมูลที่ตัดช่องว่างหัวท้ายและคงตัวพิมพ์เดิม เพื่อให้ Hub ผูก 2FA กับบัญชีเดียวกัน หากชื่อบัญชีในฐานข้อมูลว่างจะไม่ยืนยันตัวตน
-- **รุ่นนี้** อ่านข้อมูลอย่างเดียว ไม่เขียนกลับ HOSxP
+- Docker เริ่ม Agent ใหม่เมื่อหยุดทำงาน รักษา /data และ queue.key ข้ามการสร้าง container ใหม่ ห้ามใช้ volume เดียวกันหลายเครื่อง
+- ปิด schedule.enabled ใน production จะหยุดเริ่มรอบอัตโนมัติหลังเปิดบริการใหม่ คิวที่รับไว้ก่อนหน้ายังส่งได้ และ WSS ยังทำงาน การแยกเครื่องเมื่อเกิดเหตุต้องระงับสิทธิ์ที่ Hub ด้วย
+- เก็บงานออฟไลน์ได้ 7 วัน งานหมดอายุหรือถูกปฏิเสธเข้าเขตกัก ตรวจยอดกับเจ้าของข้อมูลก่อนส่งรอบแก้ไข ห้ามล้างคิวหรือเปลี่ยนเวลาเพื่อข้ามเกณฑ์
+- การเปลี่ยน SQL ต้องทบทวน pack-manifest.json และสิทธิ์ทั้ง Agent และ Hub ค่า overrides, config และ labCodes ต้องตรงกับ device.json ปฏิเสธ cache เมื่อ Hub ปฏิเสธสิทธิ์หรือเมื่อซองหมดอายุ
 
 ## License
 ใช้ภายในเครือข่ายโรงพยาบาล เพื่อการรักษาพยาบาลเท่านั้น

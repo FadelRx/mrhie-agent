@@ -22,11 +22,18 @@ test('WS authentication uses the canonical HOSxP account and only returns public
     }));
 
     // Simulate a socket in memory. Invoke the real message handler, never connect to a Hub.
+    const transport = require('../src/transport');
+    t.mock.method(transport, 'clientOptions', () => ({}));
+    t.mock.method(transport, 'device', () => ({scopes:['auth','socket']}));
+    t.mock.method(require('../src/socket-codec'),'clientSocket',()=>({
+      read:async raw=>JSON.parse(raw.toString()),result:async m=>m,
+    }));
     let socket;
     const realWs = require('ws');
     const wsModule = require.cache[require.resolve('ws')];
     wsModule.exports = class extends EventEmitter {
       constructor() { super(); socket = this; }
+      terminate() { this.emit('close'); }
       send(message) { this.emit('reply', JSON.parse(message)); }
     };
     t.after(() => {

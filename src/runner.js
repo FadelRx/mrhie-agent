@@ -8,7 +8,7 @@
 //    3) ส่ง raw rows ขึ้น Hub ({ job, items:[{key, datasets}] })
 //  การแปลความหมาย/แปลงรูป/บันทึกลงตาราง ทำที่ Hub (hub/src/jobs/<job>.js)
 //
-//  -> เพิ่มงานใหม่ = เพิ่ม pack + job module ที่ Hub เท่านั้น ไฟล์นี้ไม่ต้องแก้
+//  เพิ่มงานหลังทบทวน SQL, manifest และสิทธิ์ทั้งสองฝั่ง
 // ============================================================================
 const { renderSql, resolveBinds } = require('./pack');
 
@@ -17,6 +17,8 @@ function buildContext(pack, cfg) {
   if (!pack || !pack.driver || !Array.isArray(pack.datasets)) {
     throw new Error(`pack '${pack && pack.job || '?'}' ไม่ถูกต้อง: ต้องมี driver และ datasets`);
   }
+  const service = require('./managed');
+  if (service.managed()) service.validateOverrides(cfg);
   // idents = ชื่อ table/column + ค่า limit (อินไลน์ลง SQL) ; override ราย รพ. ทับได้
   const idents = { ...(pack.idents || {}), ...(cfg.overrides || {}) };
 
